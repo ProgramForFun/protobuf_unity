@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "absl/base/no_destructor.h"
 #include "absl/base/optimization.h"
@@ -38,37 +39,40 @@ std::atomic<MapFieldBaseForParse::SyncFunc>
 
 void UntypedMapBase::UntypedMergeFrom(Arena* arena,
                                       const UntypedMapBase& other) {
+  // Both maps must have the same layout, since we are using `other`'s
+  // `ClassData` to populate this map's message-valued nodes.
+  ABSL_CHECK(type_info_ == other.type_info_)
+      << "Merging maps with different layouts.";
+  MergeFromImpl(arena, other, [&](void* out, const MessageLite& in) {
+    GetClassData(in)->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
+  });
+}
+
+void UntypedMapBase::MergeFromImpl(Arena* arena, const UntypedMapBase& other,
+                                   InitMessageValueFn init_value) {
   ABSL_DCHECK_EQ(arena, this->arena());
   if (other.empty()) return;
 
   // Do the merging in steps to avoid Key*Value number of instantiations and
   // reduce code duplication per instantation.
-  NodeBase* nodes = nullptr;
 
   // First, allocate all the nodes without types.
+  std::vector<NodeBase*> nodes;
+  nodes.reserve(other.num_elements_);
   for (size_t i = 0; i < other.num_elements_; ++i) {
-    NodeBase* new_node = AllocNode(arena);
-    new_node->next = nodes;
-    nodes = new_node;
+    nodes.push_back(AllocNode(arena));
   }
 
   // Then, copy the values.
+  size_t i = 0;
   VisitValueType([&](auto value_type) {
     using Value = typename decltype(value_type)::type;
-    NodeBase* out_node = nodes;
-
-    // Get the ClassData once to avoid redundant virtual function calls.
-    const internal::ClassData* class_data =
-        std::is_same_v<MessageLite, Value>
-            ? GetClassData(*other.GetValue<MessageLite>(other.begin().node_))
-            : nullptr;
 
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      Value* out = GetValue<Value>(out_node);
-      out_node = out_node->next;
+      Value* out = GetValue<Value>(nodes[i++]);
       auto& in = *other.GetValue<Value>(it.node_);
       if constexpr (std::is_same_v<MessageLite, Value>) {
-        class_data->PlacementNew(out, arena)->CheckTypeAndMergeFrom(in);
+        init_value(out, in);
       } else {
         Arena::CreateInArenaStorage(out, arena, in);
       }
@@ -76,16 +80,14 @@ void UntypedMapBase::UntypedMergeFrom(Arena* arena,
   });
 
   // Finally, copy the keys and insert the nodes.
+  i = 0;
   VisitKeyType([&](auto key_type) {
     using Key = typename decltype(key_type)::type;
     for (auto it = other.begin(); !it.Equals(EndIterator()); it.PlusPlus()) {
-      NodeBase* node = nodes;
-      nodes = nodes->next;
+      NodeBase* node = nodes[i++];
       const Key& in = *other.GetKey<Key>(it.node_);
       Key* out = GetKey<Key>(node);
-      if (!internal::InitializeMapKey(out, in, arena)) {
-        Arena::CreateInArenaStorage(out, arena, in);
-      }
+      InitializeKey(out, in, arena);
 
       static_cast<KeyMapBase<Key>*>(this)->InsertOrReplaceNode(
           arena, static_cast<typename KeyMapBase<Key>::KeyNode*>(node));
@@ -261,12 +263,6 @@ static Offsets AlignAndAddSizeDynamic(
   }
 }
 
-template <typename T, typename U>
-T Narrow(U value) {
-  ABSL_CHECK_EQ(value, static_cast<T>(value));
-  return static_cast<T>(value);
-}
-
 UntypedMapBase::TypeInfo UntypedMapBase::GetTypeInfoDynamic(
     TypeKind key_type, TypeKind value_type,
     const MessageLite* value_prototype_if_message) {
@@ -276,9 +272,9 @@ UntypedMapBase::TypeInfo UntypedMapBase::GetTypeInfoDynamic(
   const auto value_offsets = AlignAndAddSizeDynamic(
       key_offsets.end, value_type, value_prototype_if_message, max_align);
   return TypeInfo{
-      Narrow<uint16_t>(AlignTo(value_offsets.end, max_align, max_align)),
-      Narrow<uint8_t>(value_offsets.start), static_cast<uint8_t>(key_type),
-      static_cast<uint8_t>(value_type)};
+      CheckedNarrow<uint16_t>(AlignTo(value_offsets.end, max_align, max_align)),
+      CheckedNarrow<uint8_t>(value_offsets.start),
+      static_cast<uint8_t>(key_type), static_cast<uint8_t>(value_type)};
 }
 
 void UntypedMapBase::InsertOrReplaceNodes(Arena* arena, NodeBase* list,

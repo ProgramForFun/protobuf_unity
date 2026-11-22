@@ -50,11 +50,9 @@
 #include "absl/hash/hash.h"
 #include "absl/log/absl_check.h"
 #include "absl/log/absl_log.h"
-#include "absl/memory/memory.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/ascii.h"
-#include "absl/strings/charset.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
@@ -6775,6 +6773,28 @@ void internal::DescriptorBuilder::CheckEnumValueUniqueness(
   }
 }
 
+namespace {
+
+// Returns the custom JSON string configured via `(pb.enumvalue.json).string`
+// on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+// `ev->options()` and remains valid for `ev`'s lifetime.
+absl::optional<absl::string_view> GetCustomEnumJsonString(
+    const EnumValueDescriptor* ev) {
+  const EnumValueOptions& options = ev->options();
+  if (IsDefaultInstance(options) ||
+      !options.HasExtension(pb::enumvalue::json)) {
+    return absl::nullopt;
+  }
+  const pb::enumvalue::JsonEnumValueOptions& ext =
+      options.GetExtension(pb::enumvalue::json);
+  if (!ext.has_string()) {
+    return absl::nullopt;
+  }
+  return ext.string();
+}
+
+}  // namespace
+
 void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     const EnumDescriptorProto& proto, const EnumDescriptor* result) {
   absl::flat_hash_map<absl::string_view, const EnumValueDescriptor*>
@@ -6783,26 +6803,18 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
 
   for (int i = 0; i < result->value_count(); ++i) {
     const EnumValueDescriptor* value = result->value(i);
+    absl::optional<absl::string_view> current_custom =
+        GetCustomEnumJsonString(value);
 
     // If we allow aliases and custom json strings are used, we need to ensure
     // that the custom json strings are the same for all aliases.
     if (result->options().allow_alias()) {
-      auto insert_num_result =
+      auto [it, inserted] =
           first_value_by_number.try_emplace(value->number(), value);
-      if (!insert_num_result.second) {
-        const EnumValueDescriptor* primary = insert_num_result.first->second;
-
-        auto get_custom_string = [](const EnumValueDescriptor* ev)
-            -> absl::optional<absl::string_view> {
-          const auto& ext = ev->options().GetExtension(pb::enumvalue::json);
-          if (ext.has_string()) {
-            return ext.string();
-          }
-          return absl::nullopt;
-        };
-
-        auto primary_custom = get_custom_string(primary);
-        auto current_custom = get_custom_string(value);
+      if (!inserted) {
+        const EnumValueDescriptor* primary = it->second;
+        absl::optional<absl::string_view> primary_custom =
+            GetCustomEnumJsonString(primary);
 
         if (primary_custom != current_custom) {
           AddError(result->full_name(), proto.value(i),
@@ -6852,10 +6864,8 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
     check_and_insert(value->name(), false);
 
     // Ensure that custom JSON strings cannot collide with themselves.
-    if (value->options().HasExtension(pb::enumvalue::json)) {
-      absl::string_view custom_string =
-          value->options().GetExtension(pb::enumvalue::json).string();
-      check_and_insert(custom_string, true);
+    if (current_custom.has_value()) {
+      check_and_insert(*current_custom, true);
     }
   }
 }
@@ -7370,6 +7380,14 @@ void internal::DescriptorBuilder::CrossLinkField(
                    field->type_ == FieldDescriptor::TYPE_GROUP ||
                    field->type_ == FieldDescriptor::TYPE_ENUM)
             << proto;
+        // A malformed name can never be resolved, and InternalTypeOnceInit()
+        // relies on it being valid to create a placeholder.
+        if (!ValidateQualifiedName(proto.type_name())) {
+          AddNotDefinedError(field->full_name(), proto,
+                             DescriptorPool::ErrorCollector::TYPE,
+                             proto.type_name());
+          return;
+        }
         // Save the symbol names for later for lookup, and allocate the once
         // object needed for the accessors.
         const std::string& name = proto.type_name();
@@ -7898,7 +7916,10 @@ void internal::DescriptorBuilder::MaybeAddError(
 
 void internal::DescriptorBuilder::ValidateOptions(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
-  if (pool_->lazily_build_dependencies_ && (!field || !field->message_type())) {
+  // Only defer the checks for fields whose type will be resolved lazily, since
+  // they depend on the type, and calling message_type() or enum_type() here
+  // would try to resolve it before the file has finished building.
+  if (pool_->lazily_build_dependencies_ && field->type_once_ != nullptr) {
     return;
   }
   if (pool_->enforce_feature_support_validation_) {
@@ -8303,11 +8324,10 @@ void internal::DescriptorBuilder::ValidateOptions(
                   DescriptorPool::ErrorCollector::OPTION_NAME);
   }
 
-  if (enum_value->options().HasExtension(pb::enumvalue::json)) {
-    absl::string_view custom_string =
-        enum_value->options().GetExtension(pb::enumvalue::json).string();
-
-    if (absl::StrContains(custom_string, '\0')) {
+  if (absl::optional<absl::string_view> custom_string =
+          GetCustomEnumJsonString(enum_value);
+      custom_string.has_value()) {
+    if (absl::StrContains(*custom_string, '\0')) {
       AddError(enum_value->full_name(), proto,
                DescriptorPool::ErrorCollector::OPTION_VALUE,
                "Custom JSON strings cannot contain embedded null characters.");
@@ -8316,7 +8336,7 @@ void internal::DescriptorBuilder::ValidateOptions(
     // If the custom string is a number, it must match the enum value's number,
     // otherwise, there would be an ambiguity -- we'll block the possibility.
     int32_t parsed_val;
-    if (absl::SimpleAtoi(custom_string, &parsed_val)) {
+    if (absl::SimpleAtoi(*custom_string, &parsed_val)) {
       if (parsed_val != enum_value->number()) {
         AddError(enum_value->full_name(), proto,
                  DescriptorPool::ErrorCollector::OPTION_VALUE, [&] {
@@ -8324,7 +8344,7 @@ void internal::DescriptorBuilder::ValidateOptions(
                        "Custom JSON string \"%s\" parses as integer %d, which "
                        "does not match the "
                        "enum value's number %d.",
-                       custom_string, parsed_val, enum_value->number());
+                       *custom_string, parsed_val, enum_value->number());
                  });
       }
     }
@@ -8897,15 +8917,31 @@ void FieldDescriptor::InternalTypeOnceInit() const {
   const char* lazy_type_name = reinterpret_cast<const char*>(type_once_ + 1);
   const char* lazy_default_value_enum_name =
       lazy_type_name + strlen(lazy_type_name) + 1;
-  Symbol result = file()->pool()->CrossLinkOnDemandHelper(
-      lazy_type_name, type_ == FieldDescriptor::TYPE_ENUM);
-  if (result.type() == Symbol::MESSAGE) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_MESSAGE ||
-               type_ == FieldDescriptor::TYPE_GROUP);
-    type_descriptor_.message_type = result.descriptor();
-  } else if (result.type() == Symbol::ENUM) {
-    ABSL_CHECK(type_ == FieldDescriptor::TYPE_ENUM);
+  const bool is_enum = type_ == FieldDescriptor::TYPE_ENUM;
+  Symbol result =
+      file()->pool()->CrossLinkOnDemandHelper(lazy_type_name, is_enum);
+  // Lazily built files skip the cross-link checks. Similarly, a map entry is
+  // always nested in the same file as the map field, so it is resolved eagerly
+  // and can never be the target of a lazily resolved field.
+  //
+  // Fall back to a placeholder in all of these cases. Note that placeholders
+  // have no options.
+  const bool is_valid_type =
+      is_enum ? result.type() == Symbol::ENUM
+              : result.type() == Symbol::MESSAGE &&
+                    (result.descriptor()->is_placeholder() ||
+                     !result.descriptor()->options().map_entry());
+  if (!is_valid_type) {
+    result = file()->pool()->NewPlaceholder(
+        lazy_type_name, is_enum ? DescriptorPool::PLACEHOLDER_ENUM
+                                : DescriptorPool::PLACEHOLDER_MESSAGE);
+    // The type name was validated when the field was cross-linked.
+    ABSL_CHECK(!result.IsNull()) << lazy_type_name;
+  }
+  if (is_enum) {
     enum_type = type_descriptor_.enum_type = result.enum_descriptor();
+  } else {
+    type_descriptor_.message_type = result.descriptor();
   }
 
   if (enum_type) {
@@ -8923,6 +8959,12 @@ void FieldDescriptor::InternalTypeOnceInit() const {
       }
       Symbol result_enum = file()->pool()->CrossLinkOnDemandHelper(name, true);
       default_value_enum_ = result_enum.enum_value_descriptor();
+      // Enum values are siblings of their type, so the name may resolve to a
+      // value of a different enum in the same scope.
+      if (default_value_enum_ != nullptr &&
+          default_value_enum_->type() != enum_type) {
+        default_value_enum_ = nullptr;
+      }
     } else {
       default_value_enum_ = nullptr;
     }

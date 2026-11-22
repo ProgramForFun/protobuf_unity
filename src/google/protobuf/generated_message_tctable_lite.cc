@@ -85,6 +85,8 @@ const char* TcParser::GenericFallbackLite(PROTOBUF_TC_PARAM_DECL) {
 namespace {
 
 bool ReadHas(const FieldEntry& entry, const MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   const auto& hasblock = TcParser::RefAt<const uint32_t>(msg, has_idx / 32 * 4);
   return (hasblock & (uint32_t{1} << (has_idx % 32))) != 0;
@@ -336,16 +338,17 @@ const TcParseTableBase::FieldEntry* TcParser::FindFieldEntry(
     PROTOBUF_ASSUME(entry != nullptr);
     return entry;
   }
+  ABSL_DCHECK_LT(field_num, 0xFFFFFFFFu);
   const uint16_t* lookup_table = table->field_lookup_begin();
   for (;;) {
 #ifdef ABSL_IS_LITTLE_ENDIAN
     memcpy(&fstart, lookup_table, sizeof(fstart));
 #else
-    fstart = lookup_table[0] | (lookup_table[1] << 16);
+    fstart = uint32_t{lookup_table[0]} | (uint32_t{lookup_table[1]} << 16);
 #endif
+    if (field_num < fstart) return nullptr;
     lookup_table += sizeof(fstart) / sizeof(*lookup_table);
     uint32_t num_skip_entries = *lookup_table++;
-    if (field_num < fstart) return nullptr;
     adj_fnum = field_num - fstart;
     uint32_t skip_num = adj_fnum / 16;
     if (ABSL_PREDICT_TRUE(skip_num < num_skip_entries)) {
@@ -1927,6 +1930,8 @@ PROTOBUF_NOINLINE const char* TcParser::FastUcR2(PROTOBUF_TC_PARAM_DECL) {
 
 namespace {
 inline void SetHas(const FieldEntry& entry, MessageLite* msg) {
+  // Hasbits never overlap the MessageLite base object.
+  ABSL_DCHECK_GE(entry.has_idx, static_cast<int32_t>(sizeof(MessageLite) * 8));
   auto has_idx = static_cast<uint32_t>(entry.has_idx);
   auto& hasblock = TcParser::RefAt<uint32_t>(msg, has_idx / 32 * 4);
   hasblock |= uint32_t{1} << (has_idx % 32);

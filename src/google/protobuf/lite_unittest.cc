@@ -25,6 +25,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/descriptor_lite.h"
 #include "google/protobuf/generated_enum_util.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
@@ -212,7 +213,7 @@ TYPED_TEST(LiteTest, AllLite2) {
 }
 
 TYPED_TEST(LiteTest, AllLite3) {
-  TypeParam data, packed_data;
+  TypeParam packed_data;
 
   {
     proto2_unittest::TestPackedTypesLite message, message2, message3;
@@ -249,8 +250,6 @@ TYPED_TEST(LiteTest, AllLite3) {
 }
 
 TYPED_TEST(LiteTest, AllLite5) {
-  TypeParam data;
-
   {
     // Test that if an optional or required message/group field appears multiple
     // times in the input, they need to be merged.
@@ -789,7 +788,7 @@ TYPED_TEST(LiteTest, AllLite34) {
 }
 
 TYPED_TEST(LiteTest, AllLite35) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedKeyWireFormat
@@ -805,7 +804,7 @@ TYPED_TEST(LiteTest, AllLite35) {
 }
 
 TYPED_TEST(LiteTest, AllLite36) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // DuplicatedValueWireFormat
@@ -837,7 +836,7 @@ TYPED_TEST(LiteTest, AllLite37) {
 }
 
 TYPED_TEST(LiteTest, AllLite38) {
-  std::string data;
+  [[maybe_unused]] std::string data;
 
   {
     // MissedValueWireFormat
@@ -1543,6 +1542,47 @@ TEST(LiteTest, DownCastMessageLiteToFullFails) {
                                   " to Message"));
 }
 #endif  // GTEST_HAS_DEATH_TEST
+
+TEST(LiteTest, ParseFromArrayNegativeSizeFails) {
+  unittest::TestAllTypesLite message;
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+  constexpr int kIntMin = std::numeric_limits<int>::min();
+  constexpr int kIntMinPlus15 = std::numeric_limits<int>::min() + 15;
+
+  EXPECT_FALSE(message.ParseFromArray(data, -1));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParseFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParseFromArray(null_data, -1));
+  EXPECT_FALSE(message.ParseFromArray(null_data, kIntMin));
+
+  EXPECT_FALSE(message.ParsePartialFromArray(data, -1));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMin));
+  EXPECT_FALSE(message.ParsePartialFromArray(data, kIntMinPlus15));
+  EXPECT_FALSE(message.ParsePartialFromArray(null_data, -1));
+
+}
+
+TEST(LiteTest, ParseFromArrayZeroSizeSucceeds) {
+  const uint8_t buf[1] = {0};
+  const void* data = buf;
+  const void* null_data = nullptr;
+
+  unittest::TestAllTypesLite message;
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParseFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+  message.set_optional_int32(123);
+  EXPECT_TRUE(message.ParsePartialFromArray(null_data, 0));
+  EXPECT_FALSE(message.has_optional_int32());
+
+}
 
 TEST(LiteTest, FileWithOnlyAnEnumGeneratesProperValidationHooks) {
   EXPECT_TRUE(proto2_unittest::OnlyOneEnum_IsValid(0));
