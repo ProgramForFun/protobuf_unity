@@ -2326,6 +2326,7 @@ UPB_API_INLINE const void* upb_Array_DataPtr(const struct upb_Array* array) {
 }
 
 UPB_API_INLINE void* upb_Array_MutableDataPtr(struct upb_Array* array) {
+  UPB_ASSERT(!upb_Array_IsFrozen(array));
   return (void*)upb_Array_DataPtr(array);
 }
 
@@ -3149,6 +3150,7 @@ UPB_INLINE void UPB_PRIVATE(upb_MiniTable_CheckInvariants)(
     const struct upb_MiniTable* mt) {
   UPB_STATIC_ASSERT(UPB_MALLOC_ALIGN >= kUpb_Message_Align, "Under aligned");
   UPB_STATIC_ASSERT(kUpb_Message_Align >= UPB_ALIGN_OF(void*), "Under aligned");
+  UPB_ASSERT(mt->UPB_PRIVATE(size) >= kUpb_Message_Align);
   UPB_ASSERT(mt->UPB_PRIVATE(size) % kUpb_Message_Align == 0);
 }
 
@@ -7897,7 +7899,9 @@ extern "C" {
 // LINT.IfChange
 enum {
   /* If set, strings and unknown fields will alias the input buffer instead of
-   * copying into the arena. */
+   * copying into the arena. The input buffer must then outlive the message,
+   * even if decoding fails: fields decoded before the failure still alias it.
+   */
   kUpb_DecodeOption_AliasString = 1,
 
   /* If set, the parse will return failure if any message is missing any
@@ -7934,7 +7938,7 @@ enum {
    * If set, the fasttable decoder will not be used. */
   kUpb_DecodeOption_DisableFastTable = 16,
 };
-// LINT.ThenChange(rust/upb/wire.rs:decode_status)
+// LINT.ThenChange(rust/upb/wire.rs:decode_option)
 
 UPB_INLINE uint32_t upb_DecodeOptions_MaxDepth(uint16_t depth) {
   return (uint32_t)depth << 16;

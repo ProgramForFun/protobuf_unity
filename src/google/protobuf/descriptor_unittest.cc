@@ -14142,9 +14142,9 @@ TEST_F(FeaturesTest, FieldCppStringType) {
             }
           }
           extendee: "Foo"
-        }
+        } $1
       )pb",
-      ""
+      "", ""
   );
   const FileDescriptor* file = BuildFile(file_contents);
   const Descriptor* message = file->message_type(0);
@@ -14163,6 +14163,7 @@ TEST_F(FeaturesTest, FieldCppStringType) {
             FieldDescriptor::CppStringType::kString);
 
 }
+
 
 TEST_F(FeaturesTest, FieldCppRepeatedType) {
   BuildDescriptorMessagesInTestPool();
@@ -15986,6 +15987,18 @@ TEST_F(DescriptorPoolFeaturesTest,
   EXPECT_TRUE(DescriptorPool::generated_pool()->ResolvesFeaturesFor(pb::cpp));
 }
 
+TEST(GeneratedDescriptorPoolTest,
+     RegistersAllLazilyInitializedBootstrapProtos) {
+  const DescriptorPool* pool = DescriptorPool::generated_pool();
+  EXPECT_NE(pool->FindMessageTypeByName("pb.CppFeatures"), nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.cpp"), nullptr);
+  EXPECT_NE(pool->FindMessageTypeByName("pb.file.CppFileOptions"), nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.file.cpp"), nullptr);
+  EXPECT_NE(pool->FindMessageTypeByName("pb.enumvalue.JsonEnumValueOptions"),
+            nullptr);
+  EXPECT_NE(pool->FindExtensionByName("pb.enumvalue.json"), nullptr);
+}
+
 TEST_F(DescriptorPoolFeaturesTest,
        ResolvesFeaturesForBeforeSetFeatureSetDefaults) {
   SimpleDescriptorDatabase database;
@@ -17076,6 +17089,29 @@ TEST_F(ValidationErrorTest, PackageTooLong) {
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       "aaaaaaaa: NAME: Package name is too long\n");
+}
+
+TEST_F(DescriptorTest, PackagePeriodLimit) {
+  auto dotted_pkg = [](int dots) {
+    std::string pkg = "a";
+    for (int i = 0; i < dots; ++i) {
+      absl::StrAppend(&pkg, ".a");
+    }
+    return pkg;
+  };
+
+  DescriptorPool pool;
+  FileDescriptorProto ok_pkg;
+  ok_pkg.set_name("ok_pkg.proto");
+  ok_pkg.set_package(dotted_pkg(64));
+  EXPECT_NE(pool.BuildFile(ok_pkg), nullptr);
+
+  FileDescriptorProto too_deep;
+  too_deep.set_name("too_deep.proto");
+  too_deep.set_package(dotted_pkg(65));
+  MockErrorCollector errors;
+  EXPECT_EQ(pool.BuildFileCollectingErrors(too_deep, &errors), nullptr);
+  EXPECT_THAT(errors.text_, HasSubstr("Exceeds Maximum Package Depth"));
 }
 
 TEST_F(ValidationErrorTest, TooManyFieldsInMessage) {

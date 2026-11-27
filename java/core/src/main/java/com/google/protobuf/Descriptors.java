@@ -33,6 +33,7 @@ import com.google.protobuf.JavaFeaturesProto.JavaFeatures;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -66,6 +67,8 @@ import java.util.logging.Logger;
 @CheckReturnValue
 public final class Descriptors {
   private static final Logger logger = Logger.getLogger(Descriptors.class.getName());
+  private static final int MAX_PACKAGE_NAME_LENGTH = 511;
+  private static final int MAX_PACKAGE_PERIODS = 64;
   private static final int[] EMPTY_INT_ARRAY = new int[0];
   private static final Descriptor[] EMPTY_DESCRIPTORS = new Descriptor[0];
   private static final FieldDescriptor[] EMPTY_FIELD_DESCRIPTORS = new FieldDescriptor[0];
@@ -2110,7 +2113,10 @@ public final class Descriptors {
           state = redactionState;
           if (state == null) {
             FieldOptions options = getOptions();
-            state = RedactionState.of(options.getDebugRedact());
+            // The raw payload of an unexpanded google.protobuf.Any may contain sensitive data, so
+            // treat it as if it were marked debug_redact=true.
+            boolean isAnyValue = getFullName().equals("google.protobuf.Any.value");
+            state = RedactionState.of(options.getDebugRedact() || isAnyValue);
             // Check if the FieldOptions contain any enums that are marked as debug_redact=true,
             // either directly or indirectly via a message option.
             for (Map.Entry<Descriptors.FieldDescriptor, Object> entry :
@@ -2261,6 +2267,9 @@ public final class Descriptors {
           throw new DescriptorValidationException(this, "Field with primitive type has type_name.");
         }
       } else {
+        if (type == null) {
+          throw new DescriptorValidationException(this, "Field missing type and type_name.");
+        }
         if (type.getJavaType() == JavaType.MESSAGE || type.getJavaType() == JavaType.ENUM) {
           throw new DescriptorValidationException(
               this, "Field with message or enum type missing type_name.");
@@ -3242,7 +3251,11 @@ public final class Descriptors {
       FeatureSet.Builder features;
       if (parent == null) {
         Edition edition = getFile().getEdition();
-        features = getEditionDefaults(edition).toBuilder();
+        try {
+          features = getEditionDefaults(edition).toBuilder();
+        } catch (IllegalArgumentException e) {
+          throw new DescriptorValidationException(this, e.getMessage(), e);
+        }
       } else {
         features = parent.features.toBuilder();
       }
@@ -3375,9 +3388,18 @@ public final class Descriptors {
 
     /** Find and put public dependencies of the file into dependencies set. */
     private void importPublicDependencies(final FileDescriptor file) {
-      for (FileDescriptor dependency : file.getPublicDependencies()) {
-        if (dependencies.add(dependency)) {
-          importPublicDependencies(dependency);
+      if (file.publicDependencies.length == 0) {
+        return; // Avoid allocating a stack in the common case.
+      }
+      // Use an explicit stack rather than recursion, so that a long chain of public imports can't
+      // overflow the call stack.
+      ArrayDeque<FileDescriptor> pending = new ArrayDeque<>();
+      pending.push(file);
+      while (!pending.isEmpty()) {
+        for (FileDescriptor dependency : pending.pop().publicDependencies) {
+          if (dependencies.add(dependency)) {
+            pending.push(dependency);
+          }
         }
       }
     }
@@ -3628,12 +3650,34 @@ public final class Descriptors {
      */
     void addPackage(final String fullName, final FileDescriptor file)
         throws DescriptorValidationException {
+      if (fullName.length() > MAX_PACKAGE_NAME_LENGTH) {
+        throw new DescriptorValidationException(
+            file,
+            "Package name is too long (exceeds limit of "
+                + MAX_PACKAGE_NAME_LENGTH
+                + " characters).");
+      }
+      int periods = 0;
+      for (int i = 0; i < fullName.length(); i++) {
+        if (fullName.charAt(i) == '.' && ++periods > MAX_PACKAGE_PERIODS) {
+          throw new DescriptorValidationException(
+              file,
+              "Package name has too many components (exceeds limit of "
+                  + MAX_PACKAGE_PERIODS
+                  + " periods).");
+        }
+      }
+      addPackageInternal(fullName, file);
+    }
+
+    private void addPackageInternal(final String fullName, final FileDescriptor file)
+        throws DescriptorValidationException {
       final int dotpos = fullName.lastIndexOf('.');
       final String name;
       if (dotpos == -1) {
         name = fullName;
       } else {
-        addPackage(fullName.substring(0, dotpos), file);
+        addPackageInternal(fullName.substring(0, dotpos), file);
         name = fullName.substring(dotpos + 1);
       }
 

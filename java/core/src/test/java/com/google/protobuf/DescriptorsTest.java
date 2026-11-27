@@ -56,6 +56,8 @@ import protobuf_unittest.UnittestProto3Extensions.Proto3FileExtensions;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.runners.Enclosed;
@@ -151,14 +153,28 @@ public class DescriptorsTest {
 
       FileDescriptorProto protoMissingEdition =
           FileDescriptorProto.newBuilder().setSyntax("editions").build();
-      IllegalArgumentException exception =
+      DescriptorValidationException exception =
           assertThrows(
-              IllegalArgumentException.class,
+              DescriptorValidationException.class,
               () ->
                   Descriptors.FileDescriptor.buildFrom(protoMissingEdition, new FileDescriptor[0]));
       assertThat(exception)
           .hasMessageThat()
           .contains("Edition EDITION_UNKNOWN is lower than the minimum supported edition");
+
+      FileDescriptorProto protoTooHighEdition =
+          FileDescriptorProto.newBuilder()
+              .setSyntax("editions")
+              .setEdition(Edition.EDITION_99999_TEST_ONLY)
+              .build();
+      DescriptorValidationException highException =
+          assertThrows(
+              DescriptorValidationException.class,
+              () ->
+                  Descriptors.FileDescriptor.buildFrom(protoTooHighEdition, new FileDescriptor[0]));
+      assertThat(highException)
+          .hasMessageThat()
+          .contains("Edition EDITION_99999_TEST_ONLY is greater than the maximum supported edition");
     }
 
     @Test
@@ -752,6 +768,29 @@ public class DescriptorsTest {
       }
     }
 
+    @Test
+    public void testFieldMissingTypeAndTypeName() {
+      FileDescriptorProto fileProto =
+          FileDescriptorProto.newBuilder()
+              .setName("foo.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Foo")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setName("bar")
+                              .setNumber(1)))
+              .build();
+
+      DescriptorValidationException exception =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> Descriptors.FileDescriptor.buildFrom(fileProto, new FileDescriptor[0]));
+      assertThat(exception).hasMessageThat().contains("Foo.bar");
+      assertThat(exception).hasMessageThat().contains("Field missing type and type_name.");
+    }
+
     /**
      * Tests the translate/crosslink for an example where a message field's name and type name are
      * the same.
@@ -1187,6 +1226,60 @@ public class DescriptorsTest {
     }
 
     @Test
+    public void testDeepPublicDependencyChain() throws Exception {
+      FileDescriptor file =
+          FileDescriptor.buildFrom(
+              FileDescriptorProto.newBuilder()
+                  .setName("leaf.proto")
+                  .setPackage("chain")
+                  .addMessageType(DescriptorProto.newBuilder().setName("Leaf"))
+                  .build(),
+              new FileDescriptor[0]);
+      // Building a chain of public imports is quadratic, so this chain is shorter than the others.
+      for (int i = 0; i < 2000; i++) {
+        file =
+            FileDescriptor.buildFrom(
+                FileDescriptorProto.newBuilder()
+                    .setName("public_import_" + i + ".proto")
+                    .addDependency(file.getName())
+                    .addPublicDependency(0)
+                    .build(),
+                new FileDescriptor[] {file});
+      }
+      FileDescriptorProto topProto =
+          FileDescriptorProto.newBuilder()
+              .setName("top.proto")
+              .addDependency(file.getName())
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Top")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("leaf")
+                              .setNumber(1)
+                              .setTypeName(".chain.Leaf")))
+              .build();
+      FileDescriptor[] topDependencies = {file};
+
+      // top.proto can only see leaf.proto through the whole chain of public imports.
+      FileDescriptor top =
+          startWithSmallStack(() -> FileDescriptor.buildFrom(topProto, topDependencies)).get();
+
+      Descriptor leaf = top.findMessageTypeByName("Top").findFieldByName("leaf").getMessageType();
+      assertThat(leaf.getFile().getName()).isEqualTo("leaf.proto");
+    }
+
+    /**
+     * Starts {@code callable} on a thread that requests a small stack, which recursion over a long
+     * import chain would overflow. The JVM may round the size up to a platform minimum.
+     */
+    private static <T> FutureTask<T> startWithSmallStack(Callable<T> callable) {
+      FutureTask<T> task = new FutureTask<>(callable);
+      new Thread(null, task, "small-stack", 128 * 1024).start();
+      return task;
+    }
+
+    @Test
     public void testOneofDescriptor() throws Exception {
       Descriptor messageType = TestAllTypes.getDescriptor();
       FieldDescriptor field = messageType.findFieldByName("oneof_nested_message");
@@ -1566,6 +1659,91 @@ public class DescriptorsTest {
     public void testProto3ExtensionHasPresence() {
       assertThat(Proto3FileExtensions.singularInt.getDescriptor().hasPresence()).isTrue();
       assertThat(Proto3FileExtensions.repeatedInt.getDescriptor().hasPresence()).isFalse();
+    }
+
+    @Test
+    public void testPackageNameLengthLimit() throws Exception {
+      String okLen = repeatChar('a', 511);
+      assertThat(
+              FileDescriptor.buildFrom(
+                  FileDescriptorProto.newBuilder()
+                      .setName("ok_len.proto")
+                      .setPackage(okLen)
+                      .build(),
+                  new FileDescriptor[0]))
+          .isNotNull();
+
+      FileDescriptorProto longPkgProto =
+          FileDescriptorProto.newBuilder().setName("long.proto").setPackage(okLen + "a").build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(longPkgProto, new FileDescriptor[0]));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 511 characters");
+    }
+
+    @Test
+    public void testPackageNamePeriodLimit() throws Exception {
+      String okDots = dottedPackage(64);
+      assertThat(
+              FileDescriptor.buildFrom(
+                  FileDescriptorProto.newBuilder()
+                      .setName("ok_dots.proto")
+                      .setPackage(okDots)
+                      .build(),
+                  new FileDescriptor[0]))
+          .isNotNull();
+
+      FileDescriptorProto deepPkgProto =
+          FileDescriptorProto.newBuilder()
+              .setName("deep.proto")
+              .setPackage(dottedPackage(65))
+              .build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(deepPkgProto, new FileDescriptor[0]));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 64 periods");
+    }
+
+    @Test
+    public void testPackageNameLimitsPlaceholderTypeName() throws Exception {
+      FileDescriptorProto placeholderProto =
+          FileDescriptorProto.newBuilder()
+              .setName("placeholder.proto")
+              .addMessageType(
+                  DescriptorProto.newBuilder()
+                      .setName("Holder")
+                      .addField(
+                          FieldDescriptorProto.newBuilder()
+                              .setName("f")
+                              .setNumber(1)
+                              .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                              .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                              .setTypeName("." + dottedPackage(65) + ".Missing")))
+              .build();
+      DescriptorValidationException err =
+          assertThrows(
+              DescriptorValidationException.class,
+              () -> FileDescriptor.buildFrom(placeholderProto, new FileDescriptor[0], true));
+      assertThat(err).hasMessageThat().contains("exceeds limit of 64 periods");
+    }
+
+    private static String repeatChar(char c, int count) {
+      StringBuilder sb = new StringBuilder(count);
+      for (int i = 0; i < count; i++) {
+        sb.append(c);
+      }
+      return sb.toString();
+    }
+
+    private static String dottedPackage(int periods) {
+      StringBuilder sb = new StringBuilder(periods * 2 + 1);
+      sb.append('a');
+      for (int i = 0; i < periods; i++) {
+        sb.append(".a");
+      }
+      return sb.toString();
     }
   }
 

@@ -13033,6 +13033,13 @@ static void upb_MtDecoder_CalculateAlignments(upb_MtDecoder* d) {
       base += upb_MtDecoder_SizeOfRep(rep, d->platform) * count;
     }
   }
+  // Since messages are always allocated on arenas, we can save repeatedly
+  // realigning by doing alignment at minitable construction time. We don't want
+  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
+  // we're generating code we don't want to calculate size differently depending
+  // on the proto compiler's host or build configuration.
+  base = UPB_ALIGN_UP(base, kUpb_Message_Align);
+
   static const size_t max = UINT16_MAX;
   if (base > max) {
     upb_MdDecoder_ErrorJmp(
@@ -13120,14 +13127,6 @@ static void upb_MtDecoder_AssignOffsets(upb_MtDecoder* d) {
       f = &d->fields[next_offset - kOneofBase];
     }
   }
-
-  // Since messages are always allocated on arenas, we can save repeatedly
-  // realigning by doing alignment at minitable construction time. We don't want
-  // to align to UPB_MALLOC_ALIGN because it can change with sanitizers, and if
-  // we're generating code we don't want to calculate size differently depending
-  // on the proto compiler's host or build configuration.
-  d->table.UPB_PRIVATE(size) =
-      UPB_ALIGN_UP(d->table.UPB_PRIVATE(size), kUpb_Message_Align);
 }
 
 static void upb_MtDecoder_ValidateEntryField(upb_MtDecoder* d,
@@ -13370,6 +13369,13 @@ static const char* upb_MtDecoder_DoBuildMiniTableExtension(
   f->presence = 0;
 
   if (UPB_PRIVATE(_upb_MiniTableField_HasSub)(f)) {
+    if (upb_MiniTableField_IsSubMessage(f)) {
+      const upb_MiniTable* submsg = upb_MiniTableSub_Message(sub);
+      if (submsg && (submsg->UPB_PRIVATE(ext) & kUpb_ExtMode_IsMapEntry)) {
+        upb_MdDecoder_ErrorJmp(&decoder->base,
+                               "Extension cannot be a map entry");
+      }
+    }
     // The sub is stored immediately after the upb_MiniTableExtension, whose
     // layout is `field` followed by the pointer-sized `extendee`. Compute the
     // offset for the target platform, since the generator emits it into
@@ -14715,9 +14721,30 @@ static const upb_FileDef* _upb_DefPool_AddFile(
   return upb_DefBuilder_AddFileToPool(&ctx, s, file_proto, name, status);
 }
 
+static const size_t kUpb_MaxPackageNameLength = 511;
+static const size_t kUpb_MaxPackagePeriods = 64;
+
 const upb_FileDef* upb_DefPool_AddFile(
     upb_DefPool* s, const google_protobuf_FileDescriptorProto* file_proto,
     upb_Status* status) {
+  const upb_StringView package = google_protobuf_FileDescriptorProto_package(file_proto);
+  if (package.size > kUpb_MaxPackageNameLength) {
+    upb_Status_SetErrorFormat(
+        status, "Package name is too long (exceeds limit of %zu characters)",
+        kUpb_MaxPackageNameLength);
+    return NULL;
+  }
+  size_t dots = 0;
+  for (size_t i = 0; i < package.size; i++) {
+    if (package.data[i] == '.' && ++dots > kUpb_MaxPackagePeriods) {
+      upb_Status_SetErrorFormat(
+          status,
+          "Package name has too many components (exceeds limit of %zu "
+          "periods)",
+          kUpb_MaxPackagePeriods);
+      return NULL;
+    }
+  }
   return _upb_DefPool_AddFile(s, file_proto, NULL, status);
 }
 
@@ -15852,7 +15879,8 @@ bool upb_FieldDef_IsEnum(const upb_FieldDef* f) {
 }
 
 bool upb_FieldDef_IsMap(const upb_FieldDef* f) {
-  return upb_FieldDef_IsRepeated(f) && upb_FieldDef_IsSubMessage(f) &&
+  return upb_FieldDef_IsRepeated(f) && !upb_FieldDef_IsExtension(f) &&
+         upb_FieldDef_Type(f) == kUpb_FieldType_Message &&
          upb_MessageDef_IsMapEntry(upb_FieldDef_MessageSubDef(f));
 }
 
@@ -16434,6 +16462,11 @@ static void resolve_subdef(upb_DefBuilder* ctx, const char* prefix,
     default:
       // No resolution necessary.
       break;
+  }
+
+  if (upb_FieldDef_IsSubMessage(f) &&
+      upb_MessageDef_IsMapEntry(f->sub.msgdef) && !upb_FieldDef_IsMap(f)) {
+    _upb_DefBuilder_Errf(ctx, "invalid map entry field (%s)", f->full_name);
   }
 }
 
