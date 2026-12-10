@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>  // IWYU pragma: keep
+#include <optional>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -64,7 +65,6 @@
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/types/optional.h"
 #include "absl/types/span.h"
 #include "google/protobuf/any.h"
 #include "google/protobuf/cpp_edition_defaults.h"
@@ -355,14 +355,14 @@ class FlatAllocation {
 };
 
 template <typename... T>
-absl::optional<TypeMap<IntT, T...>> CalculateEnds(
+std::optional<TypeMap<IntT, T...>> CalculateEnds(
     const TypeMap<IntT, T...>& sizes) {
   int64_t total = 0;
   TypeMap<IntT, T...> out;
   ((out.template Get<T>() = total +=
     static_cast<int64_t>(sizeof(T)) * sizes.template Get<T>()),
    ...);
-  if (total > std::numeric_limits<int>::max()) return absl::nullopt;
+  if (total > std::numeric_limits<int>::max()) return std::nullopt;
   return out;
 }
 
@@ -423,13 +423,13 @@ class FlatAllocatorImpl {
     return res;
   }
 
-  absl::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
+  std::optional<internal::DescriptorNames::Input> CreateDescriptorNames(
       std::initializer_list<absl::string_view> bytes,
       std::initializer_list<size_t> sizes) {
     for (size_t size : sizes) {
       // Name too long.
       if (size != static_cast<uint16_t>(size)) {
-        return absl::nullopt;
+        return std::nullopt;
       }
     }
 
@@ -454,7 +454,7 @@ class FlatAllocatorImpl {
     PlanArray<char>(internal::DescriptorNames::AllocationSizeForSimpleNames(
         full_name_size));
   }
-  absl::optional<internal::DescriptorNames::Input> AllocateEntityNames(
+  std::optional<internal::DescriptorNames::Input> AllocateEntityNames(
       absl::string_view scope, absl::string_view name) {
     if (scope.empty()) {
       return CreateDescriptorNames({name}, {name.size(), name.size()});
@@ -527,7 +527,7 @@ class FlatAllocatorImpl {
     PlanArray<char>(total_bytes);
   }
 
-  absl::optional<internal::DescriptorNames::Input> AllocateFieldNames(
+  std::optional<internal::DescriptorNames::Input> AllocateFieldNames(
       const absl::string_view name, const absl::string_view scope,
       const std::string* opt_json_name) {
     ABSL_CHECK(has_allocated());
@@ -1704,8 +1704,7 @@ DescriptorPool::Tables::Tables() = default;
 DescriptorPool::Tables::~Tables() { ABSL_DCHECK(build_state_ == nullptr); }
 
 absl::Mutex* DescriptorPool::mutex() const {
-  return fallback_database_ != nullptr ? &tables_->mutex_dont_use_directly_
-                                       : nullptr;
+  return thread_safe_ ? &tables_->mutex_dont_use_directly_ : nullptr;
 }
 
 void DescriptorPool::AssertHeld() const {
@@ -2276,7 +2275,18 @@ DescriptorPool::DescriptorPool(const Options& options)
     : fallback_database_(options.fallback_database),
       default_error_collector_(options.error_collector),
       underlay_(options.underlay),
-      tables_(new Tables) {}
+      tables_(new Tables),
+      thread_safe_(options.thread_safe ||
+                   options.fallback_database != nullptr) {
+  if (options.thread_safe) {
+    for (const DescriptorPool* underlay = underlay_; underlay != nullptr;
+         underlay = underlay->underlay_) {
+      ABSL_CHECK(underlay->thread_safe_)
+          << "Cannot enable thread_safe on a DescriptorPool whose underlay is "
+             "not thread-safe.";
+    }
+  }
+}
 
 DescriptorPool::~DescriptorPool() = default;
 
@@ -5933,10 +5943,18 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
 
   // Validate options. See comments at InternalSetLazilyBuildDependencies about
   // error checking and lazy import building.
-  if (!has_errors() && !pool_->lazily_build_dependencies_) {
+  if (!has_errors()) {
     internal::VisitDescriptors(
         *result, proto, [&](const auto& descriptor, const auto& desc_proto) {
-          ValidateOptions(&descriptor, desc_proto);
+          if (!pool_->lazily_build_dependencies_) {
+            ValidateOptions(&descriptor, desc_proto);
+          } else if constexpr (std::is_same_v<
+                                   std::decay_t<decltype(descriptor)>,
+                                   FieldDescriptor>) {
+            // Validating MessageSet extensions needs neither lazily resolved
+            // types nor imports, so do it for lazily built files too.
+            ValidateMessageSetField(&descriptor, desc_proto);
+          }
         });
   }
 
@@ -6779,19 +6797,19 @@ void internal::DescriptorBuilder::CheckEnumValueUniqueness(
 namespace {
 
 // Returns the custom JSON string configured via `(pb.enumvalue.json).string`
-// on `ev`, or `absl::nullopt` if unset. The returned view borrows from
+// on `ev`, or `std::nullopt` if unset. The returned view borrows from
 // `ev->options()` and remains valid for `ev`'s lifetime.
-absl::optional<absl::string_view> GetCustomEnumJsonString(
+std::optional<absl::string_view> GetCustomEnumJsonString(
     const EnumValueDescriptor* ev) {
   const EnumValueOptions& options = ev->options();
   if (IsDefaultInstance(options) ||
       !options.HasExtension(pb::enumvalue::json)) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   const pb::enumvalue::JsonEnumValueOptions& ext =
       options.GetExtension(pb::enumvalue::json);
   if (!ext.has_string()) {
-    return absl::nullopt;
+    return std::nullopt;
   }
   return ext.string();
 }
@@ -6806,7 +6824,7 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
 
   for (int i = 0; i < result->value_count(); ++i) {
     const EnumValueDescriptor* value = result->value(i);
-    absl::optional<absl::string_view> current_custom =
+    std::optional<absl::string_view> current_custom =
         GetCustomEnumJsonString(value);
 
     // If we allow aliases and custom json strings are used, we need to ensure
@@ -6816,7 +6834,7 @@ void internal::DescriptorBuilder::CheckEnumCustomStringUniqueness(
           first_value_by_number.try_emplace(value->number(), value);
       if (!inserted) {
         const EnumValueDescriptor* primary = it->second;
-        absl::optional<absl::string_view> primary_custom =
+        std::optional<absl::string_view> primary_custom =
             GetCustomEnumJsonString(primary);
 
         if (primary_custom != current_custom) {
@@ -7954,6 +7972,17 @@ void internal::DescriptorBuilder::ValidateOptions(
     }
   }
 
+  // Only optional message type fields may be weak.
+  PROTOBUF_IGNORE_DEPRECATION_START
+  if (field->options().weak() &&
+      (field->type() != FieldDescriptor::TYPE_MESSAGE ||
+       field->label_ != FieldDescriptor::LABEL_OPTIONAL)) {
+    AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::TYPE,
+             "[weak = true] can only be specified for optional submessage "
+             "fields.");
+  }
+  PROTOBUF_IGNORE_DEPRECATION_STOP
+
   // Only repeated primitive fields may be packed.
   if (field->options().packed() && !field->is_packable()) {
     AddError(
@@ -7961,24 +7990,7 @@ void internal::DescriptorBuilder::ValidateOptions(
         "[packed = true] can only be specified for repeated primitive fields.");
   }
 
-  // Note:  Default instance may not yet be initialized here, so we have to
-  //   avoid reading from it.
-  if (field->containing_type_ != nullptr &&
-      &field->containing_type()->options() !=
-          &MessageOptions::default_instance() &&
-      field->containing_type()->options().message_set_wire_format()) {
-    if (field->is_extension()) {
-      if ((field->is_required() || field->is_repeated()) ||
-          field->type() != FieldDescriptor::TYPE_MESSAGE) {
-        AddError(field->full_name(), proto,
-                 DescriptorPool::ErrorCollector::TYPE,
-                 "Extensions of MessageSets must be optional messages.");
-      }
-    } else {
-      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
-               "MessageSets cannot have fields, only extensions.");
-    }
-  }
+  ValidateMessageSetField(field, proto);
 
   // Lite extensions can only be of Lite types.
   if (IsLite(field->file()) && field->containing_type_ != nullptr &&
@@ -8165,6 +8177,28 @@ void internal::DescriptorBuilder::ValidateFileFeatures(
   }
 }
 
+void internal::DescriptorBuilder::ValidateMessageSetField(
+    const FieldDescriptor* field, const FieldDescriptorProto& proto) {
+  // Note:  Default instance may not yet be initialized here, so we have to
+  //   avoid reading from it.
+  if (field->containing_type_ != nullptr &&
+      &field->containing_type()->options() !=
+          &MessageOptions::default_instance() &&
+      field->containing_type()->options().message_set_wire_format()) {
+    if (field->is_extension()) {
+      if ((field->is_required() || field->is_repeated()) ||
+          field->type() != FieldDescriptor::TYPE_MESSAGE) {
+        AddError(field->full_name(), proto,
+                 DescriptorPool::ErrorCollector::TYPE,
+                 "Extensions of MessageSets must be optional messages.");
+      }
+    } else {
+      AddError(field->full_name(), proto, DescriptorPool::ErrorCollector::NAME,
+               "MessageSets cannot have fields, only extensions.");
+    }
+  }
+}
+
 void internal::DescriptorBuilder::ValidateFieldFeatures(
     const FieldDescriptor* field, const FieldDescriptorProto& proto) {
   // Rely on our legacy validation for proto2/proto3 files.
@@ -8327,7 +8361,7 @@ void internal::DescriptorBuilder::ValidateOptions(
                   DescriptorPool::ErrorCollector::OPTION_NAME);
   }
 
-  if (absl::optional<absl::string_view> custom_string =
+  if (std::optional<absl::string_view> custom_string =
           GetCustomEnumJsonString(enum_value);
       custom_string.has_value()) {
     if (absl::StrContains(*custom_string, '\0')) {
@@ -8357,7 +8391,7 @@ void internal::DescriptorBuilder::ValidateOptions(
 namespace {
 // Validates that a fully-qualified symbol for extension declaration must
 // have a leading dot and valid identifiers.
-absl::optional<std::string> ValidateSymbolForDeclaration(
+std::optional<std::string> ValidateSymbolForDeclaration(
     absl::string_view symbol) {
   if (!absl::StartsWith(symbol, ".")) {
     return absl::StrCat("\"", symbol,
@@ -8367,7 +8401,7 @@ absl::optional<std::string> ValidateSymbolForDeclaration(
   if (!ValidateQualifiedName(symbol)) {
     return absl::StrCat("\"", symbol, "\" contains invalid identifiers.");
   }
-  return absl::nullopt;
+  return std::nullopt;
 }
 }  // namespace
 
@@ -8421,7 +8455,7 @@ void internal::DescriptorBuilder::ValidateExtensionDeclaration(
             });
         return;
       }
-      absl::optional<std::string> err =
+      std::optional<std::string> err =
           ValidateSymbolForDeclaration(declaration.full_name());
       if (err.has_value()) {
         AddError(full_name, proto, DescriptorPool::ErrorCollector::NAME,

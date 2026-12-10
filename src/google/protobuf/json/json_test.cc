@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "google/protobuf/duration.pb.h"
@@ -27,6 +28,7 @@
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor_database.h"
 #include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/test_zero_copy_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
 #include "google/protobuf/util/json_format.pb.h"
@@ -1403,6 +1405,29 @@ TEST_P(JsonTest, TestAnyWrappingEmptyValue) {
   EXPECT_EQ(round_trip->type_url(),
             "type.googleapis.com/google.protobuf.Value");
   EXPECT_EQ(round_trip->value(), "");
+}
+
+TEST_P(JsonTest, TestPrintingInvalidAnyPayload) {
+  google::protobuf::Any any;
+  any.set_type_url("type.googleapis.com/proto3.TestMessage");
+  any.set_value(
+      "\x08\x05\x12\x05"
+      "abc");
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
+
+  google::protobuf::Struct root;
+  google::protobuf::Struct* cur = &root;
+  for (int i = 1; i < 33; ++i) {
+    cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  }
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_OK(ToJson(any));
+
+  cur = (*cur->mutable_fields())["a"].mutable_struct_value();
+  (*cur->mutable_fields())["a"].set_string_value("leaf");
+  ASSERT_TRUE(any.PackFrom(root));
+  EXPECT_THAT(ToJson(any), StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 TEST_P(JsonTest, TestDuration) {

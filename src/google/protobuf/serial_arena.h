@@ -24,6 +24,7 @@
 #include "absl/numeric/bits.h"
 #include "google/protobuf/arena_allocation_policy.h"
 #include "google/protobuf/arena_cleanup.h"
+#include "google/protobuf/arena_seed.h"
 #include "google/protobuf/memory_align.h"
 #include "google/protobuf/port.h"
 #include "google/protobuf/string_block.h"
@@ -129,7 +130,7 @@ class PROTOBUF_EXPORT SerialArena {
       }
     }
 
-    return AllocateImpl<AllocationMode::kDefault>(n);
+    return AllocateNonMessageImpl<AllocationMode::kDefault>(n);
   }
 
   // See comments on `cached_blocks_` member for details.
@@ -211,12 +212,35 @@ class PROTOBUF_EXPORT SerialArena {
     static constexpr size_t MaxSize();
   };
 
+  template <typename Align = ArenaAlignDefault, typename Cleanup = NoCleanup>
+  PROTOBUF_ALWAYS_INLINE void* AllocateFast(char* ptr, size_t n, Align align,
+                                            Cleanup cleanup) {
+    ABSL_DCHECK_EQ(ptr, this->ptr());
+    ABSL_DCHECK_LE(ptr + n, limit_);
+
+    ptr = align.CeilDefaultAligned(ptr);
+
+    internal::UnpoisonMemoryRegion(ptr, n);
+    char* next = ptr + n;
+
+    set_ptr(next);
+    cleanup.AddCleanup(*this, ptr);
+
+    MaybePrefetchData(next);
+    PROTOBUF_ASSUME(ptr != nullptr);
+    return ptr;
+  }
+
   // Core arena allocation function. Configurable based on overflow handling,
   // alignment, and cleanup registration.
-  template <AllocationMode mode, typename Align = ArenaAlignDefault,
-            typename Cleanup = NoCleanup>
-  PROTOBUF_ALWAYS_INLINE void* AllocateImpl(size_t n, Align align = {},
-                                            Cleanup cleanup = {}) {
+  template <AllocationMode mode, bool needs_arena_ptr, typename Align,
+            typename Cleanup>
+  PROTOBUF_ALWAYS_INLINE void* AllocateImpl(size_t n, Align align,
+                                            Cleanup cleanup) {
+    static_assert(ArenaSeedPolicy::kEnableArenaSeeding || !needs_arena_ptr,
+                  "needs_arena_ptr should always be false when "
+                  "PROTOBUF_SMALLER_MESSAGE_LITE is disabled to avoid "
+                  "instantiating more templates.");
     static_assert(std::is_same_v<Align, ArenaAlignDefault> ||
                   std::is_same_v<Align, MemoryAlign>);
     static_assert(std::is_same_v<Cleanup, NoCleanup> ||
@@ -224,17 +248,17 @@ class PROTOBUF_EXPORT SerialArena {
     ABSL_DCHECK(align.IsAligned(n));
     ABSL_DCHECK_GE(limit_, ptr());
 
-    char* ret = ptr();
+    char* ptr = this->ptr();
 
-    // Comparing `limit_` to aligned `ret` is precarious because aligning `ret`
+    // Comparing `limit_` to aligned `ptr` is precarious because aligning `ptr`
     // may overflow. Instead, we conservatively compare the total remaining
     // space against `n` plus the maximum possible padding we might incur from
-    // aligning `ret`. Doing it this way is slightly faster than calculating how
+    // aligning `ptr`. Doing it this way is slightly faster than calculating how
     // much alignment padding we need before doing the comparison.
     const size_t max_alignment_padding =
         align.align() - ArenaAlignDefault{}.align();
     const bool enough_space =
-        n + max_alignment_padding <= static_cast<size_t>(limit_ - ret);
+        n + max_alignment_padding <= static_cast<size_t>(limit_ - ptr);
     switch (mode) {
       case AllocationMode::kDefault:
         if (ABSL_PREDICT_FALSE(!enough_space)) {
@@ -251,15 +275,23 @@ class PROTOBUF_EXPORT SerialArena {
         break;
     }
 
-    ret = align.CeilDefaultAligned(ret);
+    return AllocateFast(ptr, n, align, cleanup);
+  }
 
-    internal::UnpoisonMemoryRegion(ret, n);
-    char* next = ret + n;
-    set_ptr(next);
-    cleanup.AddCleanup(*this, ret);
-    MaybePrefetchData(next);
-    PROTOBUF_ASSUME(ret != nullptr);
-    return ret;
+  template <AllocationMode mode>
+  PROTOBUF_ALWAYS_INLINE void* AllocateMessageImpl(size_t n) {
+    return AllocateImpl<
+        mode, /*needs_arena_ptr=*/ArenaSeedPolicy::kEnableArenaSeeding>(
+        n, ArenaAlignDefault{}, NoCleanup{});
+  }
+
+  template <AllocationMode mode, typename Align = ArenaAlignDefault,
+            typename Cleanup = NoCleanup>
+  PROTOBUF_ALWAYS_INLINE void* AllocateNonMessageImpl(size_t n,
+                                                      Align align = {},
+                                                      Cleanup cleanup = {}) {
+    return AllocateImpl<mode, /*needs_arena_ptr=*/false, Align, Cleanup>(
+        n, align, cleanup);
   }
 
   PROTOBUF_ALWAYS_INLINE

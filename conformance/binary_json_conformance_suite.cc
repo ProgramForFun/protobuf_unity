@@ -265,6 +265,17 @@ bool IsProto3Default(FieldDescriptor::Type type,
   }
 }
 
+bool ParseStrictJson(absl::string_view json, Json::Value& value,
+                     Json::String& err) {
+  Json::CharReaderBuilder builder;
+  // jsoncpp's defaults accept comments, trailing commas, duplicate keys and
+  // trailing garbage, none of which are valid JSON (RFC 8259).
+  Json::CharReaderBuilder::strictMode(&builder.settings_);
+  const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+  const char* begin = json.empty() ? "" : json.data();
+  return reader->parse(begin, begin + json.size(), &value, &err);
+}
+
 }  // anonymous namespace
 
 namespace google {
@@ -544,6 +555,14 @@ void BinaryAndJsonConformanceSuite::RunEdition2026Tests() {
       [](const Json::Value& value) {
         return value["optionalForeignEnum"].asString() == "customBar";
       });
+  RunValidJsonTestWithExpectedJson<TestAllTypesEdition2026>(
+      "RepeatedEnumValueCustomJsonNameOutput", REQUIRED,
+      R"({"repeatedForeignEnum": ["FOREIGN_ENUM_EDITION2026_BAR", "FOREIGN_ENUM_EDITION2026_EMPTY", "FOREIGN_ENUM_EDITION2026_ESCAPES", "FOREIGN_ENUM_EDITION2026_ALIAS", "FOREIGN_ENUM_EDITION2026_NUMERIC"]})",
+      R"({"repeatedForeignEnum": ["customBar", "", "e\"sc\tap\ne", "customAlias", "6"]})");
+  RunValidJsonTestWithExpectedJson<TestAllTypesEdition2026>(
+      "MapEnumValueCustomJsonNameOutput", REQUIRED,
+      R"({"mapStringForeignEnum": {"a": "FOREIGN_ENUM_EDITION2026_BAR", "b": "FOREIGN_ENUM_EDITION2026_EMPTY", "c": "FOREIGN_ENUM_EDITION2026_ESCAPES", "d": "FOREIGN_ENUM_EDITION2026_ALIAS", "e": "FOREIGN_ENUM_EDITION2026_NUMERIC"}})",
+      R"({"mapStringForeignEnum": {"a": "customBar", "b": "", "c": "e\"sc\tap\ne", "d": "customAlias", "e": "6"}})");
 
   // An empty (pb.enumvalue.json) = {} submessage leaves the custom JSON string
   // unset and must behave identically to omitting the option.
@@ -947,13 +966,13 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithMessage(
 template <typename MessageType>
 void BinaryAndJsonConformanceSuite::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
-    const std::string& input_json) {
+    const std::string& input_json, ::conformance::TestCategory test_category) {
   MessageType prototype;
   // We don't expect output, but if the program erroneously accepts the JSON
   // we let it send its response as this.  We must not leave it unspecified.
-  ConformanceRequestSetting setting(
-      level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
-      prototype, test_name, input_json);
+  ConformanceRequestSetting setting(level, ::conformance::JSON,
+                                    ::conformance::JSON, test_category,
+                                    prototype, test_name, input_json);
   const ConformanceRequest& request = setting.GetRequest();
   ConformanceResponse response;
   std::string effective_test_name =
@@ -1004,17 +1023,9 @@ void BinaryAndJsonConformanceSuite::ValidateJsonResponse(
     ReportFailure(test, level, request, response);
     return;
   }
-  Json::CharReaderBuilder builder;
-  // jsoncpp's defaults accept comments, trailing commas, duplicate keys and
-  // trailing garbage, none of which are valid JSON (RFC 8259).
-  Json::CharReaderBuilder::strictMode(&builder.settings_);
   Json::Value value;
   Json::String err;
-  const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
-  if (!reader->parse(
-          response.json_payload().c_str(),
-          response.json_payload().c_str() + response.json_payload().length(),
-          &value, &err)) {
+  if (!ParseStrictJson(response.json_payload(), value, err)) {
     test.set_failure_message(
         absl::StrCat("JSON payload cannot be parsed as valid JSON: ", err));
     ReportFailure(test, level, request, response);
@@ -1037,6 +1048,21 @@ void BinaryAndJsonConformanceSuite::RunValidJsonTestWithValidator(
       level, ::conformance::JSON, ::conformance::JSON, ::conformance::JSON_TEST,
       prototype, test_name, input_json);
   ValidateJsonResponse(setting, validator);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuite::RunValidJsonTestWithExpectedJson(
+    const std::string& test_name, ConformanceLevel level,
+    const std::string& input_json, const std::string& expected_json) {
+  Json::Value expected_value;
+  Json::String err;
+  ABSL_CHECK(ParseStrictJson(expected_json, expected_value, err))
+      << "Failed to parse expected JSON for test " << test_name << ": " << err;
+  RunValidJsonTestWithValidator<MessageType>(
+      test_name, level, input_json,
+      [expected_value = std::move(expected_value)](const Json::Value& value) {
+        return value == expected_value;
+      });
 }
 
 template <typename MessageType>
@@ -1247,6 +1273,16 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::ExpectParseFailureForJson(
     const std::string& test_name, ConformanceLevel level,
     const std::string& input_json) {
   suite_.ExpectParseFailureForJson<MessageType>(test_name, level, input_json);
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<MessageType>::
+    ExpectParseFailureForJsonIgnoreUnknown(const std::string& test_name,
+                                           ConformanceLevel level,
+                                           const std::string& input_json) {
+  suite_.ExpectParseFailureForJson<MessageType>(
+      test_name, level, input_json,
+      ::conformance::JSON_IGNORE_UNKNOWN_PARSING_TEST);
 }
 
 template <typename MessageType>
@@ -2739,6 +2775,7 @@ void BinaryAndJsonConformanceSuiteImpl<MessageType>::RunJsonTests() {
   }
 
   RunJsonTestsForUnknownEnumStringValues();
+  RunJsonTestsForOutOfRangeEnumValues();
 
   RunValidJsonIgnoreUnknownTest("IgnoreUnknownJsonNumber", REQUIRED,
                                 R"({"unknown": 1})", "");
@@ -2864,6 +2901,36 @@ void BinaryAndJsonConformanceSuiteImpl<
       value: FOO
     }
   )");
+}
+
+template <typename MessageType>
+void BinaryAndJsonConformanceSuiteImpl<
+    MessageType>::RunJsonTestsForOutOfRangeEnumValues() {
+  // Enum numeric values must fit in signed 32-bit integer range even when
+  // ignoring unknown fields.
+  struct FieldTemplate {
+    absl::string_view name_prefix;
+    absl::string_view json_template;
+  };
+  const std::vector<FieldTemplate> field_templates = {
+      {"EnumField", R"({"optionalNestedEnum": $0})"},
+      {"EnumRepeatedField", R"({"repeatedNestedEnum": [$0]})"},
+      {"EnumMapField", R"({"mapStringNestedEnum": {"key": $0}})"},
+  };
+  const std::vector<std::pair<absl::string_view, absl::string_view>> bounds = {
+      {"TooLarge", "2147483648"},
+      {"TooSmall", "-2147483649"},
+  };
+  for (const FieldTemplate& field : field_templates) {
+    for (const auto& [bound_name, value] : bounds) {
+      std::string input_json = absl::Substitute(field.json_template, value);
+      ExpectParseFailureForJson(absl::StrCat(field.name_prefix, bound_name),
+                                REQUIRED, input_json);
+      ExpectParseFailureForJsonIgnoreUnknown(
+          absl::StrCat(field.name_prefix, bound_name, "IgnoreUnknown"),
+          REQUIRED, input_json);
+    }
+  }
 }
 
 template <typename MessageType>
@@ -4316,6 +4383,22 @@ void BinaryAndJsonConformanceSuiteImpl<
   RunValidJsonTest("TimestampWithComplexOffset", REQUIRED,
                    R"({"optionalTimestamp": "1970-01-01T00:00:00-11:30"})",
                    "optional_timestamp: {seconds: 41400}");
+  // ProtoJSON Timestamp uses RFC 3339
+  // (https://protobuf.dev/programming-guides/json/,
+  // https://www.rfc-editor.org/rfc/rfc3339#section-5.6), where time-numoffset
+  // allows time-hour 00-23 and time-minute 00-59 (-23:59 to +23:59).
+  RunValidJsonTest("TimestampWithPositiveOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+14:00"})",
+                   "optional_timestamp: {seconds: -50400}");
+  RunValidJsonTest("TimestampWithNegativeOffset14", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-14:00"})",
+                   "optional_timestamp: {seconds: 50400}");
+  RunValidJsonTest("TimestampWithMaxPositiveOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00+23:59"})",
+                   "optional_timestamp: {seconds: -86340}");
+  RunValidJsonTest("TimestampWithMaxNegativeOffset", REQUIRED,
+                   R"({"optionalTimestamp": "1970-01-01T00:00:00-23:59"})",
+                   "optional_timestamp: {seconds: 86340}");
 }
 
 template <typename MessageType>

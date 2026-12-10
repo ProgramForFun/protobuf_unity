@@ -1556,433 +1556,249 @@ void GPBClearMessageAutocreator(GPBMessage *self) {
     if (!has) {
       return;
     }
-  }
-  uint32_t fieldNumber = GPBFieldNumber(field);
+    uint32_t fieldNumber = GPBFieldNumber(field);
+    switch (GPBGetFieldDataType(field)) {
+        // @@protoc_objc_exemplar: GPBMessage.m:write_single_pod_cases(Fixed64)
+      case GPBDataTypeFixed64:
+        [output writeFixed64:fieldNumber value:GPBGetMessageUInt64Field(self, field)];
+        break;
+        // @@protoc_objc_exemplar_end
 
-  switch (GPBGetFieldDataType(field)) {
-      // clang-format off
+        // @@protoc_objc_autogen: GPBMessage.m:write_single_pod_cases
+        // This block of code is generated, do not edit it directly.
 
-//%PDDM-DEFINE FIELD_CASE(TYPE, REAL_TYPE)
-//%FIELD_CASE_FULL(TYPE, REAL_TYPE, REAL_TYPE)
-//%PDDM-DEFINE FIELD_CASE_FULL(TYPE, REAL_TYPE, ARRAY_TYPE)
-//%    case GPBDataType##TYPE:
-//%      if (fieldType == GPBFieldTypeRepeated) {
-//%        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-//%        GPB##ARRAY_TYPE##Array *array =
-//%            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-//%        [output write##TYPE##Array:fieldNumber values:array tag:tag];
-//%      } else if (fieldType == GPBFieldTypeSingle) {
-//%        [output write##TYPE:fieldNumber
-//%              TYPE$S  value:GPBGetMessage##REAL_TYPE##Field(self, field)];
-//%      } else {  // fieldType == GPBFieldTypeMap
-//%        // Exact type here doesn't matter.
-//%        GPBInt32##ARRAY_TYPE##Dictionary *dict =
-//%            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-//%        [dict writeToCodedOutputStream:output asField:field];
-//%      }
-//%      break;
-//%
-//%PDDM-DEFINE FIELD_CASE2(TYPE)
-//%    case GPBDataType##TYPE:
-//%      if (fieldType == GPBFieldTypeRepeated) {
-//%        NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-//%        [output write##TYPE##Array:fieldNumber values:array];
-//%      } else if (fieldType == GPBFieldTypeSingle) {
-//%        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
-//%        // again.
-//%        [output write##TYPE:fieldNumber
-//%              TYPE$S  value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
-//%      } else {  // fieldType == GPBFieldTypeMap
-//%        // Exact type here doesn't matter.
-//%        id dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-//%        GPBDataType mapKeyDataType = field.mapKeyDataType;
-//%        if (mapKeyDataType == GPBDataTypeString) {
-//%          GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
-//%        } else {
-//%          [dict writeToCodedOutputStream:output asField:field];
-//%        }
-//%      }
-//%      break;
-//%
-//%PDDM-EXPAND FIELD_CASE(Bool, Bool)
-// This block of code is generated, do not edit it directly.
+      case GPBDataTypeBool:
+        [output writeBool:fieldNumber value:GPBGetMessageBoolField(self, field)];
+        break;
 
-    case GPBDataTypeBool:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeFixed32:
+        [output writeFixed32:fieldNumber value:GPBGetMessageUInt32Field(self, field)];
+        break;
+
+      case GPBDataTypeSFixed32:
+        [output writeSFixed32:fieldNumber value:GPBGetMessageInt32Field(self, field)];
+        break;
+
+      case GPBDataTypeFloat:
+        [output writeFloat:fieldNumber value:GPBGetMessageFloatField(self, field)];
+        break;
+
+      case GPBDataTypeSFixed64:
+        [output writeSFixed64:fieldNumber value:GPBGetMessageInt64Field(self, field)];
+        break;
+
+      case GPBDataTypeDouble:
+        [output writeDouble:fieldNumber value:GPBGetMessageDoubleField(self, field)];
+        break;
+
+      case GPBDataTypeInt32:
+        [output writeInt32:fieldNumber value:GPBGetMessageInt32Field(self, field)];
+        break;
+
+      case GPBDataTypeInt64:
+        [output writeInt64:fieldNumber value:GPBGetMessageInt64Field(self, field)];
+        break;
+
+      case GPBDataTypeSInt32:
+        [output writeSInt32:fieldNumber value:GPBGetMessageInt32Field(self, field)];
+        break;
+
+      case GPBDataTypeSInt64:
+        [output writeSInt64:fieldNumber value:GPBGetMessageInt64Field(self, field)];
+        break;
+
+      case GPBDataTypeUInt32:
+        [output writeUInt32:fieldNumber value:GPBGetMessageUInt32Field(self, field)];
+        break;
+
+      case GPBDataTypeUInt64:
+        [output writeUInt64:fieldNumber value:GPBGetMessageUInt64Field(self, field)];
+        break;
+
+      case GPBDataTypeEnum:
+        [output writeEnum:fieldNumber value:GPBGetMessageInt32Field(self, field)];
+        break;
+        // @@protoc_objc_autogen_end
+
+        // @@protoc_objc_exemplar: GPBMessage.m:write_single_object_cases(Bytes)
+      case GPBDataTypeBytes:
+        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
+        // again.
+        [output writeBytes:fieldNumber value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
+        break;
+        // @@protoc_objc_exemplar_end
+
+        // @@protoc_objc_autogen: GPBMessage.m:write_single_object_cases
+        // This block of code is generated, do not edit it directly.
+
+      case GPBDataTypeString:
+        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
+        // again.
+        [output writeString:fieldNumber value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
+        break;
+
+      case GPBDataTypeMessage:
+        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
+        // again.
+        [output writeMessage:fieldNumber value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
+        break;
+
+      case GPBDataTypeGroup:
+        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
+        // again.
+        [output writeGroup:fieldNumber value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
+        break;
+        // @@protoc_objc_autogen_end
+    }
+  } else if (fieldType == GPBFieldTypeRepeated) {
+    uint32_t fieldNumber = GPBFieldNumber(field);
+    switch (GPBGetFieldDataType(field)) {
+        // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_pod_cases(Fixed64)
+      case GPBDataTypeFixed64: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBBoolArray *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [output writeBoolArray:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeBool:fieldNumber
-                    value:GPBGetMessageBoolField(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32BoolDictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
-      }
-      break;
-
-//%PDDM-EXPAND FIELD_CASE(Fixed32, UInt32)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeFixed32:
-      if (fieldType == GPBFieldTypeRepeated) {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [output writeFixed32Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeFixed32:fieldNumber
-                       value:GPBGetMessageUInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32UInt32Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
-      }
-      break;
-
-//%PDDM-EXPAND FIELD_CASE(SFixed32, Int32)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeSFixed32:
-      if (fieldType == GPBFieldTypeRepeated) {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [output writeSFixed32Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeSFixed32:fieldNumber
-                        value:GPBGetMessageInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int32Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
-      }
-      break;
-
-//%PDDM-EXPAND FIELD_CASE(Float, Float)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeFloat:
-      if (fieldType == GPBFieldTypeRepeated) {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBFloatArray *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [output writeFloatArray:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeFloat:fieldNumber
-                     value:GPBGetMessageFloatField(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32FloatDictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
-      }
-      break;
-
-//%PDDM-EXPAND FIELD_CASE(Fixed64, UInt64)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeFixed64:
-      if (fieldType == GPBFieldTypeRepeated) {
-        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeFixed64Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeFixed64:fieldNumber
-                       value:GPBGetMessageUInt64Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32UInt64Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
+        // @@protoc_objc_exemplar_end
 
-//%PDDM-EXPAND FIELD_CASE(SFixed64, Int64)
-// This block of code is generated, do not edit it directly.
+        // @@protoc_objc_autogen: GPBMessage.m:write_repeated_pod_cases
+        // This block of code is generated, do not edit it directly.
 
-    case GPBDataTypeSFixed64:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeBool: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBBoolArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        [output writeBoolArray:fieldNumber values:array tag:tag];
+        break;
+      }
+
+      case GPBDataTypeFixed32: {
+        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
+        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        [output writeFixed32Array:fieldNumber values:array tag:tag];
+        break;
+      }
+
+      case GPBDataTypeSFixed32: {
+        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
+        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        [output writeSFixed32Array:fieldNumber values:array tag:tag];
+        break;
+      }
+
+      case GPBDataTypeFloat: {
+        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
+        GPBFloatArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        [output writeFloatArray:fieldNumber values:array tag:tag];
+        break;
+      }
+
+      case GPBDataTypeSFixed64: {
+        uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
+        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeSFixed64Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeSFixed64:fieldNumber
-                        value:GPBGetMessageInt64Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int64Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(Double, Double)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeDouble:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeDouble: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBDoubleArray *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBDoubleArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeDoubleArray:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeDouble:fieldNumber
-                      value:GPBGetMessageDoubleField(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32DoubleDictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(Int32, Int32)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeInt32:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeInt32: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeInt32Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeInt32:fieldNumber
-                     value:GPBGetMessageInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int32Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(Int64, Int64)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeInt64:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeInt64: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeInt64Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeInt64:fieldNumber
-                     value:GPBGetMessageInt64Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int64Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(SInt32, Int32)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeSInt32:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeSInt32: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt32Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeSInt32Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeSInt32:fieldNumber
-                      value:GPBGetMessageInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int32Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(SInt64, Int64)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeSInt64:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeSInt64: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBInt64Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeSInt64Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeSInt64:fieldNumber
-                      value:GPBGetMessageInt64Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32Int64Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(UInt32, UInt32)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeUInt32:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeUInt32: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt32Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBUInt32Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeUInt32Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeUInt32:fieldNumber
-                      value:GPBGetMessageUInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32UInt32Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE(UInt64, UInt64)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeUInt64:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeUInt64: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBUInt64Array *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBUInt64Array *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeUInt64Array:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeUInt64:fieldNumber
-                      value:GPBGetMessageUInt64Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32UInt64Dictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE_FULL(Enum, Int32, Enum)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeEnum:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeEnum: {
         uint32_t tag = field.isPackable ? GPBFieldTag(field) : 0;
-        GPBEnumArray *array =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+        GPBEnumArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeEnumArray:fieldNumber values:array tag:tag];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        [output writeEnum:fieldNumber
-                    value:GPBGetMessageInt32Field(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        GPBInt32EnumDictionary *dict =
-            GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        [dict writeToCodedOutputStream:output asField:field];
+        break;
       }
-      break;
+        // @@protoc_objc_autogen_end
 
-//%PDDM-EXPAND FIELD_CASE2(Bytes)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeBytes:
-      if (fieldType == GPBFieldTypeRepeated) {
+        // @@protoc_objc_exemplar: GPBMessage.m:write_repeated_object_cases(Bytes)
+      case GPBDataTypeBytes: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeBytesArray:fieldNumber values:array];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
-        // again.
-        [output writeBytes:fieldNumber
-                     value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        id dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        GPBDataType mapKeyDataType = field.mapKeyDataType;
-        if (mapKeyDataType == GPBDataTypeString) {
-          GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
-        } else {
-          [dict writeToCodedOutputStream:output asField:field];
-        }
+        break;
       }
-      break;
+        // @@protoc_objc_exemplar_end
 
-//%PDDM-EXPAND FIELD_CASE2(String)
-// This block of code is generated, do not edit it directly.
+        // @@protoc_objc_autogen: GPBMessage.m:write_repeated_object_cases
+        // This block of code is generated, do not edit it directly.
 
-    case GPBDataTypeString:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeString: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeStringArray:fieldNumber values:array];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
-        // again.
-        [output writeString:fieldNumber
-                      value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        id dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        GPBDataType mapKeyDataType = field.mapKeyDataType;
-        if (mapKeyDataType == GPBDataTypeString) {
-          GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
-        } else {
-          [dict writeToCodedOutputStream:output asField:field];
-        }
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE2(Message)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeMessage:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeMessage: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeMessageArray:fieldNumber values:array];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
-        // again.
-        [output writeMessage:fieldNumber
-                       value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        id dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        GPBDataType mapKeyDataType = field.mapKeyDataType;
-        if (mapKeyDataType == GPBDataTypeString) {
-          GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
-        } else {
-          [dict writeToCodedOutputStream:output asField:field];
-        }
+        break;
       }
-      break;
 
-//%PDDM-EXPAND FIELD_CASE2(Group)
-// This block of code is generated, do not edit it directly.
-
-    case GPBDataTypeGroup:
-      if (fieldType == GPBFieldTypeRepeated) {
+      case GPBDataTypeGroup: {
         NSArray *array = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
         [output writeGroupArray:fieldNumber values:array];
-      } else if (fieldType == GPBFieldTypeSingle) {
-        // GPBGetObjectIvarWithFieldNoAutocreate() avoids doing the has check
-        // again.
-        [output writeGroup:fieldNumber
-                     value:GPBGetObjectIvarWithFieldNoAutocreate(self, field)];
-      } else {  // fieldType == GPBFieldTypeMap
-        // Exact type here doesn't matter.
-        id dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
-        GPBDataType mapKeyDataType = field.mapKeyDataType;
-        if (mapKeyDataType == GPBDataTypeString) {
-          GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
-        } else {
-          [dict writeToCodedOutputStream:output asField:field];
-        }
+        break;
       }
-      break;
-
-//%PDDM-EXPAND-END (18 expansions)
-
-      // clang-format on
+        // @@protoc_objc_autogen_end
+    }
+  } else {  // fieldType == GPBFieldTypeMap
+    if (FieldMapKeyIsString(field) && GPBFieldDataTypeIsObject(field)) {
+      // If key type was string, then the map is an NSDictionary.
+      NSDictionary *dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      if (dict) {
+        GPBDictionaryWriteToStreamInternalHelper(output, dict, field);
+      }
+    } else {
+      // Exact type here doesn't matter.
+      GPBInt32Int32Dictionary *dict = GPBGetObjectIvarWithFieldNoAutocreate(self, field);
+      [dict writeToCodedOutputStream:output asField:field];
+    }
   }
 }
 
@@ -3185,14 +3001,14 @@ static void MergeRepeatedNotPackedFieldFromCodedInputStream(
           dataSize = count * 8;
           break;
 #define CASE_REPEATED_POD(NAME, TYPE, ARRAY_TYPE) CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, )
-#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)           \
-  case GPBDataType##NAME: {                                                            \
-    GPB##ARRAY_TYPE##Array *array = genericArray;                                      \
-    [array enumerate##ARRAY_ACCESSOR_NAME##                                            \
-        ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, __unused BOOL * stop) { \
-          dataSize += GPBCompute##NAME##SizeNoTag(value);                              \
-        }];                                                                            \
-    break;                                                                             \
+#define CASE_REPEATED_POD_EXTRA(NAME, TYPE, ARRAY_TYPE, ARRAY_ACCESSOR_NAME)                      \
+  case GPBDataType##NAME: {                                                                       \
+    GPB##ARRAY_TYPE##Array *array = genericArray;                                                 \
+    [array enumerate##ARRAY_ACCESSOR_NAME##ValuesWithBlock:^(TYPE value, __unused NSUInteger idx, \
+                                                             __unused BOOL * stop) {              \
+      dataSize += GPBCompute##NAME##SizeNoTag(value);                                             \
+    }];                                                                                           \
+    break;                                                                                        \
   }
 #define CASE_REPEATED_OBJECT(NAME)                    \
   case GPBDataType##NAME: {                           \
