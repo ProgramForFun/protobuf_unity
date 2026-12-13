@@ -116,6 +116,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #ifndef UINTPTR_MAX
 Error, UINTPTR_MAX is undefined
 #endif
@@ -440,7 +444,8 @@ Error, UINTPTR_MAX is undefined
   } while (0)
 #endif
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || \
+    (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 8192
 #else
 #define UPB_DEFAULT_MAX_BLOCK_SIZE 32768
@@ -7527,13 +7532,6 @@ upb_alloc upb_alloc_global = {&upb_global_allocfunc, NULL};
 
 // Must be last.
 
-static UPB_ATOMIC(size_t) g_max_block_size = UPB_DEFAULT_MAX_BLOCK_SIZE;
-
-void upb_Arena_SetMaxBlockSize(size_t max) {
-  UPB_ASSERT(max <= UINT32_MAX);
-  upb_Atomic_Store(&g_max_block_size, max, memory_order_relaxed);
-}
-
 typedef struct upb_MemBlock {
   struct upb_MemBlock* next;
   // Size of the actual allocation.
@@ -7541,6 +7539,21 @@ typedef struct upb_MemBlock {
   size_t size;
   // Data follows.
 } upb_MemBlock;
+
+static const size_t kUpb_MemblockReserve =
+    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+// Maximum payload size of an arena block. The upb_MemBlock header is subtracted
+// up front so the whole allocation fits within the configured max block size.
+static UPB_ATOMIC(size_t) g_max_block_size =
+    UPB_DEFAULT_MAX_BLOCK_SIZE - UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
+
+void upb_Arena_SetMaxBlockSize(size_t max) {
+  // Block sizes are tracked as uint32_t; the payload must be at least 1 byte.
+  size_t payload = UPB_MIN(max, (size_t)UINT32_MAX);
+  payload = payload > kUpb_MemblockReserve ? payload - kUpb_MemblockReserve : 1;
+  upb_Atomic_Store(&g_max_block_size, payload, memory_order_relaxed);
+}
 
 // A special block type that indicates a reference to another arena.
 // When this arena is freed, a ref is released on the referenced arena.
@@ -7623,9 +7636,6 @@ typedef struct {
   upb_ArenaInternal* root;
   uintptr_t tagged_count;
 } upb_ArenaRoot;
-
-static const size_t kUpb_MemblockReserve =
-    UPB_ALIGN_MALLOC(sizeof(upb_MemBlock));
 
 static const size_t kUpb_ArenaStateReserve =
     UPB_ALIGN_MALLOC(sizeof(upb_ArenaState));
@@ -10933,11 +10943,11 @@ typedef struct {
 } upb_MergeCtx;
 
 // Clones of submessages (and of arrays and maps, which may contain them) must
-// respect the merge's depth limit. A message at the current level of the merge
-// is at depth `ctx->depth`, counted down, so a submessage of it may have at
-// most `ctx->depth - 2` levels of submessages beneath it (the merge fails when
-// the count reaches 0), and an array or map of it at most `ctx->depth - 1`
-// levels of submessages, counting its elements.
+// respect the merge's depth limit. `ctx->depth` is the remaining number of
+// nested submessage levels allowed beneath the current message (0 means no
+// submessages are allowed), so a direct submessage of it may have at most
+// `ctx->depth - 1` levels beneath it, and an array or map of it at most
+// `ctx->depth` levels, counting its elements.
 static void upb_Merge_ThrowIfFailed(upb_MergeCtx* ctx, const void* ret,
                                     upb_ErrorCode status) {
   if (!ret) upb_ErrorHandler_ThrowError(ctx->err, status);
@@ -10952,7 +10962,7 @@ static upb_Message* upb_Merge_CloneOrAliasSubMessage(
   }
   upb_ErrorCode status;
   upb_Message* ret = UPB_PRIVATE(_upb_Message_DeepCloneWithStatus)(
-      sub_msg, sub_mt, ctx->arena, ctx->depth - 2, &status);
+      sub_msg, sub_mt, ctx->arena, ctx->depth - 1, &status);
   upb_Merge_ThrowIfFailed(ctx, ret, status);
   return ret;
 }
@@ -10967,7 +10977,7 @@ static upb_Array* upb_Merge_CloneOrAliasArray(upb_MergeCtx* ctx,
   }
   upb_ErrorCode status;
   upb_Array* ret = UPB_PRIVATE(_upb_Array_DeepCloneWithStatus)(
-      src_arr, value_type, sub_mt, ctx->arena, ctx->depth - 1, &status);
+      src_arr, value_type, sub_mt, ctx->arena, ctx->depth, &status);
   upb_Merge_ThrowIfFailed(ctx, ret, status);
   return ret;
 }
@@ -10979,7 +10989,7 @@ static const upb_Map* upb_Merge_CloneOrAliasMap(
   if (ctx->options & kUpb_MergeOption_Alias) return src_map;
   upb_ErrorCode status;
   upb_Map* ret = UPB_PRIVATE(_upb_Map_DeepCloneWithStatus)(
-      src_map, key_type, value_type, map_entry_mt, ctx->arena, ctx->depth - 1,
+      src_map, key_type, value_type, map_entry_mt, ctx->arena, ctx->depth,
       &status);
   upb_Merge_ThrowIfFailed(ctx, ret, status);
   return ret;
@@ -11028,6 +11038,14 @@ static void upb_Merge_CloneOrAliasMessageValue(upb_MergeCtx* ctx,
 static void upb_Message_MergeFromInternal(upb_MergeCtx* ctx, upb_Message* dst,
                                           const upb_Message* src,
                                           const upb_MiniTable* mt);
+
+static void upb_Message_MergeSubMessage(upb_MergeCtx* ctx, upb_Message* dst,
+                                        const upb_Message* src,
+                                        const upb_MiniTable* mt) {
+  ctx->depth--;
+  upb_Message_MergeFromInternal(ctx, dst, src, mt);
+  ctx->depth++;
+}
 
 static bool upb_Array_Merge(upb_MergeCtx* ctx, upb_Array** dst_arr_ptr,
                             const upb_Array* src_arr,
@@ -11106,8 +11124,8 @@ static void upb_Message_MergeExtension(upb_MergeCtx* ctx, upb_Message* dst,
           (upb_Message*)upb_Extension_GetValue(dst_ext).msg_val;
       if (dst_sub) {
         if (msg_ext_val.msg_val != NULL) {
-          upb_Message_MergeFromInternal(ctx, dst_sub, msg_ext_val.msg_val,
-                                        sub_mt);
+          upb_Message_MergeSubMessage(ctx, dst_sub, msg_ext_val.msg_val,
+                                      sub_mt);
         }
         return;
       }
@@ -11142,11 +11160,33 @@ static void upb_Message_MergeExtension(upb_MergeCtx* ctx, upb_Message* dst,
 static void upb_Message_MergeUnknownAuxField(upb_MergeCtx* ctx,
                                              upb_Message* dst,
                                              const upb_AuxField* aux_field) {
+  int encode_options = 0;
+  const upb_MiniTableField* ext_field = upb_Extension_MiniTableField(aux_field);
+  if (upb_MiniTableField_IsSubMessage(ext_field)) {
+    bool has_submsg = false;
+    if (upb_MiniTableField_IsArray(ext_field)) {
+      const upb_Array* arr = upb_Extension_GetArray(aux_field);
+      has_submsg = arr != NULL && upb_Array_Size(arr) > 0;
+    } else {
+      has_submsg = upb_Extension_GetValue(aux_field).msg_val != NULL;
+    }
+    if (has_submsg) {
+      if (UPB_UNLIKELY(ctx->depth == 0)) {
+        upb_ErrorHandler_ThrowError(ctx->err,
+                                    kUpb_MergeStatus_MaxDepthExceeded);
+      }
+      UPB_ASSERT(ctx->depth > 0 && ctx->depth <= UINT16_MAX);
+      encode_options = (int)upb_EncodeOptions_MaxDepth((uint16_t)ctx->depth);
+    }
+  }
   upb_StringView encoded;
-  int encode_options = upb_EncodeOptions_MaxDepth((uint16_t)ctx->depth);
-  if (upb_EncodeExtension(aux_field, ctx->arena, &encoded, encode_options) !=
-      kUpb_EncodeStatus_Ok) {
-    upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_OutOfMemory);
+  upb_EncodeStatus encode_status =
+      upb_EncodeExtension(aux_field, ctx->arena, &encoded, encode_options);
+  if (encode_status != kUpb_EncodeStatus_Ok) {
+    upb_ErrorHandler_ThrowError(
+        ctx->err, encode_status == kUpb_EncodeStatus_MaxDepthExceeded
+                      ? kUpb_MergeStatus_MaxDepthExceeded
+                      : kUpb_MergeStatus_OutOfMemory);
   }
   if (encoded.size != 0 &&
       !UPB_PRIVATE(_upb_Message_AddUnknown)(
@@ -11215,7 +11255,7 @@ static void upb_Message_MergeField(upb_MergeCtx* ctx, upb_Message* dst,
         upb_Message* dst_sub = upb_Message_GetMutableMessage(dst, field);
         if (dst_sub) {
           // Dst message exists, so recursively merge the submessage.
-          upb_Message_MergeFromInternal(ctx, dst_sub, src_val.msg_val, sub_mt);
+          upb_Message_MergeSubMessage(ctx, dst_sub, src_val.msg_val, sub_mt);
         } else {
           // Copy src value to dst.
           upb_Merge_CloneOrAliasMessageValue(ctx, &src_val, kUpb_CType_Message,
@@ -11258,7 +11298,7 @@ static void upb_Message_MergeFromInternal(upb_MergeCtx* ctx, upb_Message* dst,
   }
   // If src is NULL, we don't need to merge anything.
   if (src == NULL) return;
-  if (--ctx->depth == 0) {
+  if (ctx->depth < 0) {
     upb_ErrorHandler_ThrowError(ctx->err, kUpb_MergeStatus_MaxDepthExceeded);
   }
 
@@ -11294,8 +11334,6 @@ static void upb_Message_MergeFromInternal(upb_MergeCtx* ctx, upb_Message* dst,
       upb_Message_MergeUnknownAuxField(ctx, dst, unknown.value.aux_field);
     }
   }
-
-  ctx->depth++;
 }
 
 static upb_MergeStatus upb_Message_DoMerge(upb_MergeCtx* ctx, upb_Message* dst,
@@ -11310,16 +11348,18 @@ static upb_MergeStatus upb_Message_DoMerge(upb_MergeCtx* ctx, upb_Message* dst,
   return (upb_MergeStatus)ctx->err->code;
 }
 
+static uint16_t upb_MergeOptions_GetEffectiveMaxDepth(uint32_t options) {
+  uint16_t max_depth = upb_MergeOptions_GetMaxDepth(options);
+  return max_depth ? max_depth : kUpb_WireFormat_DefaultDepthLimit;
+}
+
 upb_MergeStatus upb_Message_MergeFrom(upb_Message* dst, const upb_Message* src,
                                       const upb_MiniTable* mt, int options,
                                       upb_Arena* arena) {
-  // If necessary, we could make this configurable through `options`.
-  const int kMaxMergeDepth = 100;
-
   upb_MergeCtx ctx = {
       .options = options,
       .arena = arena,
-      .depth = kMaxMergeDepth,
+      .depth = upb_MergeOptions_GetEffectiveMaxDepth((uint32_t)options),
   };
   upb_ErrorHandler err;
   upb_ErrorHandler_Init(&err);

@@ -152,13 +152,12 @@ template <typename T>
 constexpr size_t EffectiveAlignof() {
   // `char` is special in that it gets aligned to 8. It is where we drop the
   // trivial structs.
-  return std::is_same<T, char>::value ? 8 : alignof(T);
+  return std::is_same_v<T, char> ? 8 : alignof(T);
 }
 
 template <int align, typename U, typename... T>
-using AppendIfAlign =
-    typename std::conditional<EffectiveAlignof<U>() == align, void (*)(T..., U),
-                              void (*)(T...)>::type;
+using AppendIfAlign = std::conditional_t<EffectiveAlignof<U>() == align,
+                                         void (*)(T..., U), void (*)(T...)>;
 
 // Metafunction to sort types in descending order of alignment.
 // Useful for the flat allocator to ensure proper alignment of all elements
@@ -204,7 +203,7 @@ constexpr int FindTypeIndex() {
 
 template <typename T, typename T1, typename... Ts>
 constexpr int FindTypeIndex() {
-  return std::is_same<T, T1>::value ? 0 : FindTypeIndex<T, Ts...>() + 1;
+  return std::is_same_v<T, T1> ? 0 : FindTypeIndex<T, Ts...>() + 1;
 }
 
 // A type to value map, where the possible keys as specified in `Keys...`.
@@ -272,7 +271,7 @@ class FlatAllocation {
   }
 
   template <int I>
-  using type = typename std::tuple_element<I, std::tuple<T...>>::type;
+  using type = std::tuple_element_t<I, std::tuple<T...>>;
 
   // Gets a tuple of the head pointers for the arrays
   TypeMap<PointerT, T...> Pointers() const {
@@ -286,8 +285,8 @@ class FlatAllocation {
   // Total number of bytes used by all arrays.
   int total_bytes() const {
     // Get the last end.
-    return ends_.template Get<typename std::tuple_element<
-        sizeof...(T) - 1, std::tuple<T...>>::type>();
+    return ends_.template Get<
+        std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   }
 
 
@@ -296,8 +295,7 @@ class FlatAllocation {
     constexpr int type_index = FindTypeIndex<U, T...>();
     // Avoid a negative value here to keep it compiling when type_index == 0
     constexpr int prev_type_index = type_index == 0 ? 0 : type_index - 1;
-    using PrevType =
-        typename std::tuple_element<prev_type_index, std::tuple<T...>>::type;
+    using PrevType = std::tuple_element_t<prev_type_index, std::tuple<T...>>;
     // Ensure the types are properly aligned.
     static_assert(EffectiveAlignof<PrevType>() >= EffectiveAlignof<U>(), "");
     return type_index == 0 ? RoundUpTo<kMaxAlign>(sizeof(FlatAllocation))
@@ -330,7 +328,7 @@ class FlatAllocation {
   template <typename U>
   bool Init() {
     // Skip for the `char` block. No need to zero initialize it.
-    if (std::is_same<U, char>::value) return true;
+    if (std::is_same_v<U, char>) return true;
     for (char *p = data() + BeginOffset<U>(), *end = data() + EndOffset<U>();
          p != end; p += sizeof(U)) {
       ::new (p) U{};
@@ -340,7 +338,7 @@ class FlatAllocation {
 
   template <typename U>
   bool Destroy() {
-    if (std::is_trivially_destructible<U>::value) return true;
+    if (std::is_trivially_destructible_v<U>) return true;
     for (U *it = Begin<U>(), *end = End<U>(); it != end; ++it) {
       it->~U();
     }
@@ -381,7 +379,7 @@ class FlatAllocatorImpl {
     // We can't call PlanArray after FinalizePlanning has been called.
     ABSL_CHECK(!has_allocated());
     ABSL_DCHECK_GE(array_size, 0);
-    if (std::is_trivially_destructible<U>::value) {
+    if (std::is_trivially_destructible_v<U>) {
       // Trivial types are aligned to 8 bytes.
       static_assert(alignof(U) <= 8, "");
       int64_t bytes =
@@ -396,8 +394,7 @@ class FlatAllocatorImpl {
       // Since we can't use `if constexpr`, just make the expression compile
       // when this path is not taken.
       using TypeToUse =
-          typename std::conditional<std::is_trivially_destructible<U>::value,
-                                    char, U>::type;
+          std::conditional_t<std::is_trivially_destructible_v<U>, char, U>;
       int& total_type = total_.template Get<TypeToUse>();
       int64_t sum = static_cast<int64_t>(total_type) + array_size;
       if (sum > std::numeric_limits<int>::max()) {
@@ -409,8 +406,8 @@ class FlatAllocatorImpl {
 
   template <typename U>
   U* AllocateArray(int array_size) {
-    constexpr bool trivial = std::is_trivially_destructible<U>::value;
-    using TypeToUse = typename std::conditional<trivial, char, U>::type;
+    constexpr bool trivial = std::is_trivially_destructible_v<U>;
+    using TypeToUse = std::conditional_t<trivial, char, U>;
 
     // We can only allocate after FinalizePlanning has been called.
     ABSL_CHECK(has_allocated());
@@ -1241,11 +1238,6 @@ class FileDescriptorTables {
   bool AddFieldByNumber(FieldDescriptor* field);
   bool AddEnumValueByNumber(EnumValueDescriptor* value);
 
-  // Populates p->first->locations_by_path_ from p->second.
-  // Unusual signature dictated by absl::call_once.
-  static void BuildLocationsByPath(
-      std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p);
-
   // Returns the location denoted by the specified path through info,
   // or nullptr if not found.
   // The value of info must be that of the corresponding FileDescriptor.
@@ -1288,6 +1280,7 @@ class FileDescriptorTables {
   SymbolsByParentSet symbols_by_parent_;
   mutable absl::once_flag fields_by_lowercase_name_once_;
   mutable absl::once_flag fields_by_camelcase_name_once_;
+  mutable absl::once_flag locations_by_path_once_;
   // Make these fields atomic to avoid race conditions with
   // GetEstimatedOwnedMemoryBytesSize. Once the pointer is set the map won't
   // change anymore.
@@ -1295,14 +1288,11 @@ class FileDescriptorTables {
       fields_by_lowercase_name_{};
   mutable std::atomic<const FieldsByCamelcaseNameSet*>
       fields_by_camelcase_name_{};
+  mutable std::atomic<const LocationsByPathMap*> locations_by_path_{};
   FieldsByNumberSet fields_by_number_;  // Not including extensions.
   EnumValuesByNumberSetOffsetPtr enum_values_by_number_;
   mutable EnumValuesByNumberSet unknown_enum_values_by_number_
       ABSL_GUARDED_BY(unknown_enum_values_mu_);
-
-  // Populated on first request to save space, hence constness games.
-  mutable absl::once_flag locations_by_path_once_;
-  mutable LocationsByPathMap locations_by_path_;
 
   // Mutex to protect the unknown-enum-value map due to dynamic
   // EnumValueDescriptor creation on unknown values.
@@ -1724,6 +1714,7 @@ FileDescriptorTables::FileDescriptorTables() = default;
 FileDescriptorTables::~FileDescriptorTables() {
   delete fields_by_lowercase_name_.load(std::memory_order_acquire);
   delete fields_by_camelcase_name_.load(std::memory_order_acquire);
+  delete locations_by_path_.load(std::memory_order_acquire);
 }
 
 inline const FileDescriptorTables& FileDescriptorTables::GetEmptyInstance() {
@@ -2156,7 +2147,7 @@ const FeatureSet* DescriptorPool::Tables::InternFeatureSet(
 
 template <typename Type>
 Type* DescriptorPool::Tables::Allocate() {
-  static_assert(std::is_trivially_destructible<Type>::value, "");
+  static_assert(std::is_trivially_destructible_v<Type>, "");
   static_assert(alignof(Type) <= 8, "");
   return ::new (AllocateBytes(sizeof(Type))) Type{};
 }
@@ -2181,7 +2172,7 @@ internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
   using FlatAlloc = internal::FlatAllocator::Allocation;
 
   int last_end = ends->template Get<
-      typename std::tuple_element<sizeof...(T) - 1, std::tuple<T...>>::type>();
+      std::tuple_element_t<sizeof...(T) - 1, std::tuple<T...>>>();
   int64_t total_size = static_cast<int64_t>(last_end) +
                        RoundUpTo<FlatAlloc::kMaxAlign>(sizeof(FlatAlloc));
 
@@ -2196,22 +2187,20 @@ internal::FlatAllocator::Allocation* DescriptorPool::Tables::CreateFlatAlloc(
   return res;
 }
 
-void FileDescriptorTables::BuildLocationsByPath(
-    std::pair<const FileDescriptorTables*, const SourceCodeInfo*>* p) {
-  for (int i = 0, len = p->second->location_size(); i < len; ++i) {
-    const SourceCodeInfo_Location* loc = &p->second->location().Get(i);
-    p->first->locations_by_path_[absl::StrJoin(loc->path(), ",")] = loc;
-  }
-}
-
 const SourceCodeInfo_Location* FileDescriptorTables::GetSourceLocation(
-    const std::vector<int>& path, const SourceCodeInfo* info) const {
-  std::pair<const FileDescriptorTables*, const SourceCodeInfo*> p(
-      std::make_pair(this, info));
-  absl::call_once(locations_by_path_once_,
-                  FileDescriptorTables::BuildLocationsByPath, &p);
-  auto it = locations_by_path_.find(absl::StrJoin(path, ","));
-  if (it == locations_by_path_.end()) return nullptr;
+    const SourceCodePath& path, const SourceCodeInfo* info) const {
+  if (info == nullptr || info->location().empty()) return nullptr;
+  absl::call_once(locations_by_path_once_, [this, info] {
+    auto map = std::make_unique<LocationsByPathMap>();
+    for (const SourceCodeInfo_Location& loc : info->location()) {
+      (*map)[absl::StrJoin(loc.path(), ",")] = &loc;
+    }
+    locations_by_path_.store(map.release(), std::memory_order_release);
+  });
+  const LocationsByPathMap* locations =
+      locations_by_path_.load(std::memory_order_acquire);
+  auto it = locations->find(absl::StrJoin(path, ","));
+  if (it == locations->end()) return nullptr;
   return it->second;
 }
 
@@ -5098,9 +5087,23 @@ internal::DescriptorBuilder::AllocateOptionsImpl(
     return &DescriptorT::OptionsType::default_instance();
   }
 
+  std::string serialized_options;
+  const bool serialized_success =
+      orig_options.SerializeToString(&serialized_options);
+  if (!serialized_success) {
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to serialize options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
+
   const bool parse_success =
-      internal::ParseNoReflection(orig_options.SerializeAsString(), *options);
-  ABSL_DCHECK(parse_success);
+      internal::ParseNoReflection(serialized_options, *options);
+  if (!parse_success) {
+    options->Clear();
+    AddError(element_name, orig_options, DescriptorPool::ErrorCollector::OTHER,
+             "Failed to parse options.");
+    return &DescriptorT::OptionsType::default_instance();
+  }
 
   // Don't add to options_to_interpret_ unless there were uninterpreted
   // options.  This not only avoids unnecessary work, but prevents a
@@ -5911,9 +5914,8 @@ PROTOBUF_NOINLINE FileDescriptor* internal::DescriptorBuilder::BuildFileImpl(
           *result, proto, [&](const auto& descriptor, const auto& proto) {
             using OptionsT = std::remove_const_t<
                 std::decay_t<decltype(*descriptor.options_)>>;
-            using DescriptorT =
-                typename std::remove_const<typename std::remove_reference<
-                    decltype(descriptor)>::type>::type;
+            using DescriptorT = std::remove_const_t<
+                std::remove_reference_t<decltype(descriptor)>>;
 
             ResolveFeatures(
                 proto, const_cast<DescriptorT*>(&descriptor),

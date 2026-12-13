@@ -152,6 +152,14 @@ struct TreeLockable : public ContainerBase {
   template <typename F>
   bool WithWrite(F&& f);
 
+  // Like WithWrite(), but runs `pre_check(const ReadAccess&)` under the write
+  // lock *before* promoting Owner() via AssureWritable(). If `pre_check`
+  // returns false, returns `on_fail` without promoting Owner() or invoking `f`.
+  // Passing ReadAccess to `pre_check` prevents calling
+  // TargetMessage(WriteAccess) before AssureWritable().
+  template <typename OnFail, typename PreCheck, typename F>
+  auto WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check, F&& f);
+
   // Acquires write access to dst's tree and read access to src's tree (a
   // single write lock if they share a tree), promotes dst->Owner() to mutable,
   // and invokes f(const WriteAccess& w, const ReadAccess& r).
@@ -240,7 +248,13 @@ auto TreeLockable<Derived>::WithTreeAccess(OnFail&& on_fail, F&& f) const {
       AccessGuard::ReportConcurrentAccess();
       return free_threading_internal::Fail<RetT>(on_fail);
     }
-    return f(access);
+    if constexpr (std::is_same_v<Access, WriteAccess>) {
+      // Count the write section once f is done, whether or not it succeeded.
+      absl::Cleanup note_write = [&] { t->NoteWriteDone(access); };
+      return f(access);
+    } else {
+      return f(access);
+    }
   };
   if constexpr (std::is_same_v<Access, WriteAccess>) {
     return t->guard().WithWrite(on_fail, checked);
@@ -264,6 +278,25 @@ bool TreeLockable<Derived>::WithRead(F&& f) const {
     f(a);
     return true;
   });
+}
+
+template <typename Derived>
+template <typename OnFail, typename PreCheck, typename F>
+auto TreeLockable<Derived>::WithWriteIf(OnFail&& on_fail, PreCheck&& pre_check,
+                                        F&& f) {
+  using RetT = std::invoke_result_t<F, const WriteAccess&>;
+  return WithTreeAccess<WriteAccess>(
+      on_fail, [&](const WriteAccess& access) -> RetT {
+        const ReadAccess& read_access = access;
+        if (!pre_check(read_access)) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        using cmessage::AssureWritable;
+        if (AssureWritable(derived()->Owner(access), access) == nullptr) {
+          return free_threading_internal::Fail<RetT>(on_fail);
+        }
+        return f(access);
+      });
 }
 
 template <typename Derived>
@@ -307,6 +340,8 @@ auto TreeLockable<Derived>::WithWriteRead(Derived* dst,
           AccessGuard::ReportConcurrentAccess();
           return free_threading_internal::Fail<RetT>(on_fail);
         }
+        // Count the write section once f is done, whether or not it succeeded.
+        absl::Cleanup note_write = [&] { dst_tree->NoteWriteDone(dst_access); };
         // src may only move to a tree split off from dst_access, which
         // src_access follows (see WithSplitTree()).
         absl::Cleanup check_src_followed = [&] {

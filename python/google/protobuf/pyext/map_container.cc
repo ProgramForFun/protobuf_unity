@@ -309,7 +309,7 @@ Py_ssize_t MapReflectionFriend::Length(PyObject* _self) {
   });
 }
 
-PyObject* GetEntryClass(PyObject* _self) {
+PyObject* GetEntryClass(PyObject* _self, PyObject*) {
   MapContainer* self = GetMap(_self);
   return self->WithRead(nullptr, [&](const ReadAccess& r) {
     // Equivalent to cmessage::GetFactoryForMessage(parent), which only reads
@@ -395,10 +395,8 @@ PyObject* MapReflectionFriend::MergeFrom(PyObject* _self, PyObject* arg) {
         // both maps. Detach any live Python wrappers for those values first
         // (as __delitem__ does), so that they keep the old values instead of
         // pointing at freed memory.
-        if (CMessage::SubMessagesMap* subs = parent->child_submessages.TryGet();
-            subs != nullptr && !subs->IsEmpty() &&
-            self_entry->map_value()->cpp_type() ==
-                FieldDescriptor::CPPTYPE_MESSAGE) {
+        if (parent->HasSubmessages(w) && self_entry->map_value()->cpp_type() ==
+                                             FieldDescriptor::CPPTYPE_MESSAGE) {
           auto other_entries = other_reflection->GetMap(
               *other_message, other_map->parent_field_descriptor);
           if (!other_entries.ok()) {
@@ -482,7 +480,7 @@ MapContainer* NewScalarMapContainer(
   return self;
 }
 
-PyObject* ScalarMapClear(PyObject* _self) {
+PyObject* ScalarMapClear(PyObject* _self, PyObject*) {
   MapContainer* self = GetMap(_self);
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
     Message* message = self->TargetMessage(w);
@@ -670,13 +668,13 @@ static void ScalarMapDealloc(PyObject* _self) {
 }
 
 static PyMethodDef ScalarMapMethods[] = {
-    {"clear", (PyCFunction)ScalarMapClear, METH_NOARGS,
+    {"clear", ScalarMapClear, METH_NOARGS,
      "Removes all elements from the map."},
     {"setdefault", (PyCFunction)ScalarMapSetdefault, METH_VARARGS,
      "If the key does not exist, insert the key, with the specified value"},
     {"get", (PyCFunction)ScalarMapGet, METH_VARARGS | METH_KEYWORDS,
      "Gets the value for the given key if present, or otherwise a default"},
-    {"GetEntryClass", (PyCFunction)GetEntryClass, METH_NOARGS,
+    {"GetEntryClass", GetEntryClass, METH_NOARGS,
      "Return the class used to build Entries of (key, value) pairs."},
     {"MergeFrom", (PyCFunction)MapReflectionFriend::MergeFrom, METH_O,
      "Merges a map into the current map."},
@@ -752,7 +750,7 @@ MessageMapContainer* NewMessageMapContainer(
   return self;
 }
 
-PyObject* MessageMapClear(PyObject* _self) {
+PyObject* MessageMapClear(PyObject* _self, PyObject*) {
   MapContainer* self = GetMap(_self);
   return self->WithWrite(nullptr, [&](const WriteAccess& w) -> PyObject* {
     CMessage* parent = self->parent.Get(w);
@@ -971,7 +969,7 @@ static void MessageMapDealloc(PyObject* _self) {
 }
 
 static PyMethodDef MessageMapMethods[] = {
-    {"clear", (PyCFunction)MessageMapClear, METH_NOARGS,
+    {"clear", MessageMapClear, METH_NOARGS,
      "Removes all elements from the map."},
     {"setdefault", (PyCFunction)MessageMapSetdefault, METH_VARARGS,
      "setdefault is disallowed in MessageMap."},
@@ -979,7 +977,7 @@ static PyMethodDef MessageMapMethods[] = {
      "Gets the value for the given key if present, or otherwise a default"},
     {"get_or_create", MapReflectionFriend::MessageMapGetItem, METH_O,
      "Alias for getitem, useful to make explicit that the map is mutated."},
-    {"GetEntryClass", (PyCFunction)GetEntryClass, METH_NOARGS,
+    {"GetEntryClass", GetEntryClass, METH_NOARGS,
      "Return the class used to build Entries of (key, value) pairs."},
     {"MergeFrom", (PyCFunction)MapReflectionFriend::MergeFrom, METH_O,
      "Merges a map into the current map."},

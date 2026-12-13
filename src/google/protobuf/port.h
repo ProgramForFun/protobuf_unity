@@ -359,12 +359,26 @@ constexpr bool HasAnySanitizer() {
 #endif
 }
 
+// TODO: b/595222554 - Remove this helper and all call sites once Linux aarch64
+// GitHub Actions jobs run on native ARM runners instead of QEMU emulation. Do
+// not add new callers; this is a temporary workaround to be burned down.
+constexpr bool SkipSlowTestsOnEmulatedAarch64() {
+#if defined(__aarch64__) && defined(__linux__)
+  return true;
+#else
+  return false;
+#endif
+}
+
 constexpr bool RunLargeMemoryTests() {
   // For tests that need a lot of memory, we check that we have a 64-bit
   // platform.
   // And we also check we are not using sanitizers. They increase memory
   // requirements and can be too slow for those tests.
-  return sizeof(void*) == 8 && !HasAnySanitizer();
+  // TODO: b/595222554 - Remove SkipSlowTestsOnEmulatedAarch64() once Linux
+  // aarch64 GHA jobs run on native ARM runners.
+  return sizeof(void*) == 8 && !HasAnySanitizer() &&
+         !SkipSlowTestsOnEmulatedAarch64();
 }
 
 constexpr bool PerformDebugChecks() {

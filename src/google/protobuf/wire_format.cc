@@ -276,10 +276,8 @@ size_t WireFormat::ComputeUnknownMessageSetItemsSize(
     if (field.type() == UnknownField::TYPE_LENGTH_DELIMITED) {
       size += WireFormatLite::kMessageSetItemTagsSize;
       size += io::CodedOutputStream::VarintSize32(field.number());
-
-      int field_size = field.GetLengthDelimitedSize();
-      size += io::CodedOutputStream::VarintSize32(field_size);
-      size += field_size;
+      size +=
+          WireFormatLite::LengthDelimitedSize(field.GetLengthDelimitedSize());
     }
   }
 
@@ -1278,7 +1276,8 @@ uint8_t* WireFormat::InternalSerializeField(const FieldDescriptor* field,
         message, field,                                                    \
         Reflection::GetRepeatedFieldIntent::kHiddenOrInternal);            \
     target = stream->Write##TYPE_METHOD##Packed(                           \
-        field->number(), r, WireFormatLite::TYPE_METHOD##Size(r), target); \
+        field->number(), r,                                                \
+        ToCachedSize(WireFormatLite::TYPE_METHOD##Size(r)), target);       \
     break;                                                                 \
   }
 

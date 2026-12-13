@@ -1283,7 +1283,7 @@ PyObject* ConstructArrayByIteration(PyObject* pself, PyObject* np_module) {
   return nparray.release();
 }
 
-std::string GetDefaultDTypeStr(FieldDescriptor::CppType cpp_type) {
+const char* GetDefaultDTypeStr(FieldDescriptor::CppType cpp_type) {
   switch (cpp_type) {
     case FieldDescriptor::CPPTYPE_FLOAT:
       return "f4";
@@ -1316,7 +1316,7 @@ PyObject* CreateArrayFromView(PyObject* pself, PyObject* np_module,
 
   const FieldDescriptor* field_descriptor = self->parent_field_descriptor;
   const Reflection* reflection = message->GetReflection();
-  std::string out_dtype = GetDefaultDTypeStr(field_descriptor->cpp_type());
+  const char* out_dtype = GetDefaultDTypeStr(field_descriptor->cpp_type());
   const void* out_ptr;
   Py_ssize_t out_buffer_size_bytes;
 
@@ -1350,13 +1350,13 @@ PyObject* CreateArrayFromView(PyObject* pself, PyObject* np_module,
     }
   }
   if (out_buffer_size_bytes == 0) {
-    return PyObject_CallMethod(np_module, "empty", "is", 0, out_dtype.c_str());
+    return PyObject_CallMethod(np_module, "empty", "is", 0, out_dtype);
   }
   ScopedPyObjectPtr view(PyMemoryView_FromMemory(
       const_cast<char*>(reinterpret_cast<const char*>(out_ptr)),
       out_buffer_size_bytes, PyBUF_READ));
   return PyObject_CallMethod(np_module, "frombuffer", "Os", view.as_pyobject(),
-                             out_dtype.c_str());
+                             out_dtype);
 }
 
 PyObject* AsNpArray(PyObject* pself, PyObject* args, PyObject* kwargs) {
@@ -1397,21 +1397,7 @@ PyObject* AsNpArray(PyObject* pself, PyObject* args, PyObject* kwargs) {
     return NpArrayAsType(nparray.get(), dtype_requested, false);
   }
 
-  // For non string repeated scalar
-  if (dtype_requested == nullptr) {
-    std::string returned_dtype = GetDefaultDTypeStr(cpp_type);
-    std::optional<Py_ssize_t> size = Size(pself);
-    if (!size.has_value()) return nullptr;
-    if (*size == 0) {
-      return PyObject_CallMethod(np_module.get(), "empty", "is", 0,
-                                 returned_dtype.c_str());
-    }
-    // Get default dtype for the current field.
-    dtype_requested = PyObject_CallMethod(np_module.get(), "dtype", "s",
-                                          returned_dtype.c_str());
-    // For ref-counting.
-    default_dtype.reset(dtype_requested);
-  }
+  // For non string repeated scalar.
   // Hold the read lock while reading the view and copying into a new np array.
   return self->WithRead(nullptr, [&](const ReadAccess& r) -> PyObject* {
     ScopedPyObjectPtr nparray_nocopy(
@@ -1419,8 +1405,17 @@ PyObject* AsNpArray(PyObject* pself, PyObject* args, PyObject* kwargs) {
     if (nparray_nocopy.get() == nullptr) {
       return nullptr;
     }
-    // Return using astype(). This will copy.
-    return NpArrayAsType(nparray_nocopy.as_pyobject(), dtype_requested, true);
+    if (dtype_requested == nullptr) {
+      const Message* message = self->TargetMessage(r);
+      if (message->GetReflection()->FieldSize(*message, field_descriptor) ==
+          0) {
+        return nparray_nocopy.release();
+      }
+      return PyObject_CallMethod(nparray_nocopy.get(), "copy", nullptr);
+    } else {
+      return NpArrayAsType(nparray_nocopy.as_pyobject(), dtype_requested,
+                           /*copy=*/true);
+    }
   });
 }
 
@@ -1477,7 +1472,7 @@ static PyObject* Sort(PyObject* pself, PyObject* args, PyObject* kwds) {
   Py_RETURN_NONE;
 }
 
-static PyObject* Reverse(PyObject* pself) {
+static PyObject* Reverse(PyObject* pself, PyObject*) {
   RepeatedScalarContainer* self =
       reinterpret_cast<RepeatedScalarContainer*>(pself);
 
@@ -1512,7 +1507,7 @@ static PyObject* Reverse(PyObject* pself) {
   Py_RETURN_NONE;
 }
 
-static PyObject* Clear(PyObject* pself) {
+static PyObject* Clear(PyObject* pself, PyObject*) {
   RepeatedScalarContainer* self =
       reinterpret_cast<RepeatedScalarContainer*>(pself);
 
@@ -1645,10 +1640,9 @@ static PyMethodDef Methods[] = {
      "Removes an object from the repeated container."},
     {"sort", reinterpret_cast<PyCFunction>(Sort), METH_VARARGS | METH_KEYWORDS,
      "Sorts the repeated container."},
-    {"reverse", reinterpret_cast<PyCFunction>(Reverse), METH_NOARGS,
+    {"reverse", Reverse, METH_NOARGS,
      "Reverses elements order of the repeated container."},
-    {"clear", reinterpret_cast<PyCFunction>(Clear), METH_NOARGS,
-     "Clears the repeated container."},
+    {"clear", Clear, METH_NOARGS, "Clears the repeated container."},
     {"MergeFrom", static_cast<PyCFunction>(MergeFrom), METH_O,
      "Merges a repeated container into the current container."},
     {nullptr, nullptr}};
