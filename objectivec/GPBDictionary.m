@@ -259,18 +259,21 @@ static void ReadValue(GPBCodedInputStream *stream, GPBGenericValue *valueToFill,
       valueToFill->valueInt64 = GPBCodedInputStreamReadSInt64(&stream->state_);
       break;
     case GPBDataTypeBytes:
+      // Clear before reading so GPBDictionaryReadEntry's @finally does not double-release on throw.
       [valueToFill->valueData release];
+      valueToFill->valueData = nil;
       valueToFill->valueData = GPBCodedInputStreamReadRetainedBytes(&stream->state_);
       break;
     case GPBDataTypeString:
       [valueToFill->valueString release];
+      valueToFill->valueString = nil;
       valueToFill->valueString = GPBCodedInputStreamReadRetainedString(&stream->state_);
       break;
     case GPBDataTypeMessage: {
-      GPBMessage *message = [[field.msgClass alloc] init];
-      [stream readMessage:message extensionRegistry:registry];
-      [valueToFill->valueMessage release];
-      valueToFill->valueMessage = message;
+      if (valueToFill->valueMessage == nil) {
+        valueToFill->valueMessage = [[field.msgClass alloc] init];
+      }
+      [stream readMessage:valueToFill->valueMessage extensionRegistry:registry];
       break;
     }
     case GPBDataTypeGroup:
@@ -298,74 +301,77 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   uint32_t valueTag =
       GPBWireFormatMakeTag(kMapValueFieldNumber, GPBWireFormatForType(valueDataType, NO));
 
-  BOOL hitError = NO;
-  while (YES) {
-    uint32_t tag = GPBCodedInputStreamReadTag(state);
-    if (tag == keyTag) {
-      ReadValue(stream, &key, keyDataType, registry, field);
-    } else if (tag == valueTag) {
-      ReadValue(stream, &value, valueDataType, registry, field);
-    } else if (tag == 0) {
-      // zero signals EOF / limit reached
-      break;
-    } else {  // Unknown
-      if (![stream skipField:tag]) {
-        hitError = YES;
+  @try {
+    BOOL hitError = NO;
+    while (YES) {
+      uint32_t tag = GPBCodedInputStreamReadTag(state);
+      if (tag == keyTag) {
+        ReadValue(stream, &key, keyDataType, registry, field);
+      } else if (tag == valueTag) {
+        ReadValue(stream, &value, valueDataType, registry, field);
+      } else if (tag == 0) {
+        // zero signals EOF / limit reached
         break;
+      } else {  // Unknown
+        if (![stream skipField:tag]) {
+          hitError = YES;
+          break;
+        }
       }
     }
-  }
 
-  if (!hitError) {
-    // Handle the special defaults and/or missing key/value.
-    if ((keyDataType == GPBDataTypeString) && (key.valueString == nil)) {
-      key.valueString = [@"" retain];
-    }
-    if (GPBDataTypeIsObject(valueDataType) && value.valueString == nil) {
+    if (!hitError) {
+      // Handle the special defaults and/or missing key/value.
+      if ((keyDataType == GPBDataTypeString) && (key.valueString == nil)) {
+        key.valueString = [@"" retain];
+      }
+      if (GPBDataTypeIsObject(valueDataType) && value.valueString == nil) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wswitch-enum"
-      switch (valueDataType) {
-        case GPBDataTypeString:
-          value.valueString = [@"" retain];
-          break;
-        case GPBDataTypeBytes:
-          value.valueData = [GPBEmptyNSData() retain];
-          break;
-        case GPBDataTypeMessage: {
-          value.valueMessage = [[field.msgClass alloc] init];
-          break;
+        switch (valueDataType) {
+          case GPBDataTypeString:
+            value.valueString = [@"" retain];
+            break;
+          case GPBDataTypeBytes:
+            value.valueData = [GPBEmptyNSData() retain];
+            break;
+          case GPBDataTypeMessage: {
+            value.valueMessage = [[field.msgClass alloc] init];
+            break;
+          }
+          default:
+            // Nothing
+            break;
         }
-        default:
-          // Nothing
-          break;
-      }
 #pragma clang diagnostic pop
-    }
+      }
 
-    if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
-      // mapDictionary is an NSMutableDictionary
-      [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
-    } else {
-      if (valueDataType == GPBDataTypeEnum) {
-        if ([field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
-          [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
-        } else {
-          NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
-                                                               forKey:&key
-                                                          keyDataType:keyDataType];
-          [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
-        }
+      if ((keyDataType == GPBDataTypeString) && GPBDataTypeIsObject(valueDataType)) {
+        // mapDictionary is an NSMutableDictionary
+        [(NSMutableDictionary *)mapDictionary setObject:value.valueString forKey:key.valueString];
+      } else if (valueDataType == GPBDataTypeEnum &&
+                 ![field.enumDescriptor isOpenOrValidValue:value.valueEnum]) {
+        NSData *data = [mapDictionary serializedDataForUnknownValue:value.valueEnum
+                                                             forKey:&key
+                                                        keyDataType:keyDataType];
+        [parentMessage addUnknownMapEntry:GPBFieldNumber(field) value:data];
       } else {
         [mapDictionary setGPBGenericValue:&value forGPBGenericValueKey:&key];
+        // All typed GPB*Dictionary classes share _autocreator as their first ivar (matching
+        // GPBMessage.m's GetMapIvarWithField / GPBAutocreatedDictionaryModified).
+        GPBInt32Int32Dictionary *gpbDict = mapDictionary;
+        if (gpbDict->_autocreator) {
+          GPBAutocreatedDictionaryModified(gpbDict->_autocreator, mapDictionary);
+        }
       }
     }
-  }
-
-  if (GPBDataTypeIsObject(keyDataType)) {
-    [key.valueString release];
-  }
-  if (GPBDataTypeIsObject(valueDataType)) {
-    [value.valueString release];
+  } @finally {
+    if (GPBDataTypeIsObject(keyDataType)) {
+      [key.valueString release];
+    }
+    if (GPBDataTypeIsObject(valueDataType)) {
+      [value.valueString release];
+    }
   }
 }
 
@@ -10230,8 +10236,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                     format:@"Attempting to add nil object to a Dictionary"];
       }
       int idx = keys[i] ? 1 : 0;
-      [_values[idx] release];
+      id oldValue = _values[idx];
       _values[idx] = (id)[objects[i] retain];
+      [oldValue release];
     }
   }
   return self;
@@ -10309,8 +10316,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (void)setGPBGenericValue:(GPBGenericValue *)value forGPBGenericValueKey:(GPBGenericValue *)key {
   int idx = (key->valueBool ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [value->valueString retain];
+  [oldValue release];
 }
 
 - (void)enumerateForTextFormat:(void(NS_NOESCAPE ^)(id keyObj, id valueObj))block {
@@ -10393,8 +10401,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
   if (otherDictionary) {
     for (int i = 0; i < 2; ++i) {
       if (otherDictionary->_values[i] != nil) {
-        [_values[i] release];
+        id oldValue = _values[i];
         _values[i] = [otherDictionary->_values[i] retain];
+        [oldValue release];
       }
     }
     if (_autocreator) {
@@ -10409,8 +10418,9 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
                 format:@"Attempting to add nil object to a Dictionary"];
   }
   int idx = (key ? 1 : 0);
-  [_values[idx] release];
+  id oldValue = _values[idx];
   _values[idx] = [object retain];
+  [oldValue release];
   if (_autocreator) {
     GPBAutocreatedDictionaryModified(_autocreator, self);
   }
@@ -10744,7 +10754,7 @@ void GPBDictionaryReadEntry(id mapDictionary, GPBCodedInputStream *stream,
 
 - (NSEnumerator *)keyEnumerator {
   if (_dictionary == nil) {
-    _dictionary = [[NSMutableDictionary alloc] init];
+    return [@{} keyEnumerator];
   }
   return [_dictionary keyEnumerator];
 }
